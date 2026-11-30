@@ -1011,7 +1011,7 @@ export function renderLocationsColumn() {
     return sNo === 0 || !validSegNos.has(sNo);
   });
 
-  const renderLocRows = (items, displaySegLabel, segNumForBadge) => {
+  const renderLocRows = (items, displaySegLabel, segNumForBadge) => { 
     return items.map(l => `
       <tr class="hier-loc-row" data-loc-code="${l.loc_code}">
         <td class="text-center text-nowrap">
@@ -1019,6 +1019,7 @@ export function renderLocationsColumn() {
           <span class="badge ${segNumForBadge === 0 ? 'bg-warning text-dark' : 'bg-info text-dark'}">${displaySegLabel}</span>
         </td>
         <td class="fw-bold text-nowrap">
+          <input type="checkbox" class="form-check-input me-1" style="cursor:pointer;" ${selectedHierLocCodes.has(l.loc_code) ? 'checked' : ''} onchange="toggleHierLocCheck('${l.loc_code}', this.checked)">
           ${l.is_locked ? '<span class="badge bg-dark me-1">🔒</span>' : ''}${l.loc_code}
         </td>
         <td class="small text-nowrap">${l.drug_code}</td>
