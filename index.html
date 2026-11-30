@@ -238,6 +238,9 @@
           <button type="button" id="btn-delete-daily-plan" class="btn btn-sm btn-outline-danger fw-bold d-none" onclick="deleteDailyCustomPlan()">刪除表</button>
         </div>
         <div class="d-flex flex-wrap gap-1 align-items-center">
+          <button type="button" id="btn-toggle-daily-hidden" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="toggleShowHiddenDailyItems()">
+            <i class="bi bi-eye"></i> 顯示已隱藏 (<span id="daily-hidden-count">0</span>)
+          </button>
           <button type="button" id="btn-toggle-daily-sort" class="btn btn-sm btn-outline-dark fw-bold" onclick="toggleDailySortMode()">
             <i class="bi bi-arrow-down-up"></i> 調整順序
           </button>
