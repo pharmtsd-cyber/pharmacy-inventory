@@ -1,20 +1,29 @@
-import { fetchBackend } from './api.js'; 
-import { toggleLoader, switchView, showToast } from './ui.js'; 
+import { fetchBackend } from './api.js';
+import { toggleLoader, switchView, showToast } from './ui.js';
 import { session } from './config.js';
 
-export let dailyItems = []; 
+export let dailyItems = [];
 export let dailyTables = [];
-export let currentDailyTab = '未盤'; 
+export let currentDailyTab = '未盤';
 
-// ==========================================
-// 🚀 每日盤點：「單筆消失 + 立刻背景寫入」引擎
-// ==========================================
+export let dailyCustomPlans = [];
+export let activeDailyPlanId = 'ALL'; // 'ALL' = 全部/預設順序, 或個人化盤點表 planId
+export let isDailySortMode = false;
+export let selectedDailyLocs = new Set();
+export let dailySapDiff = {
+  hasPrevSap: false,
+  currentSapDate: '',
+  prevSapDate: '',
+  addedDrugCodes: [],
+  removedDrugCodes: []
+};
+
 let dailyAutoSyncTimer = null;
 let isDailyFlushing = false;
 
 export function getDailyQueue() {
   try { return JSON.parse(localStorage.getItem('femh_daily_queue')) || []; }
-  catch(e) { return []; }
+  catch (e) { return []; }
 }
 function saveDailyQueue(queue) {
   localStorage.setItem('femh_daily_queue', JSON.stringify(queue));
@@ -81,6 +90,362 @@ function rebuildDailyTables() {
     map.get(tId).items.push(item);
   });
   dailyTables = Array.from(map.values());
+}
+
+export async function loadDailyCustomPlans() {
+  if (!session.id) {
+    dailyCustomPlans = [];
+    activeDailyPlanId = 'ALL';
+    renderDailyPlanControls();
+    return;
+  }
+  try {
+    const res = await fetchBackend('getDailyCustomPlans', { userId: session.id });
+    if (res && res.success && Array.isArray(res.plans)) {
+      dailyCustomPlans = res.plans;
+      if (activeDailyPlanId !== 'ALL' && !dailyCustomPlans.some(p => p.planId === activeDailyPlanId)) {
+        activeDailyPlanId = 'ALL';
+      }
+    }
+  } catch (e) {
+    console.warn('載入個人化盤點表失敗:', e);
+  }
+  renderDailyPlanControls();
+}
+
+function renderDailyPlanControls() {
+  const sel = document.getElementById('daily-plan-select');
+  const renameBtn = document.getElementById('btn-rename-daily-plan');
+  const delBtn = document.getElementById('btn-delete-daily-plan');
+  const targetSel = document.getElementById('daily-target-plan-select');
+  const removeBtn = document.getElementById('btn-batch-remove-plan');
+
+  if (sel) {
+    let opts = `<option value="ALL" ${activeDailyPlanId === 'ALL' ? 'selected' : ''}>全部品項（預設/單位順序）</option>`;
+    dailyCustomPlans.forEach(p => {
+      opts += `<option value="${p.planId}" ${activeDailyPlanId === p.planId ? 'selected' : ''}>${p.planName} (${p.locOrder.length})</option>`;
+    });
+    sel.innerHTML = opts;
+  }
+
+  const isCustom = activeDailyPlanId !== 'ALL';
+  if (renameBtn) renameBtn.classList.toggle('d-none', !isCustom);
+  if (delBtn) delBtn.classList.toggle('d-none', !isCustom);
+  if (removeBtn) removeBtn.classList.toggle('d-none', !isCustom);
+
+  if (targetSel) {
+    targetSel.innerHTML = dailyCustomPlans.length
+      ? dailyCustomPlans.map(p => `<option value="${p.planId}">${p.planName}</option>`).join('')
+      : '<option value="">請先按「+ 新增個人表」</option>';
+  }
+
+  updateDailyBatchBarUI();
+  updateDailySortButtonUI();
+}
+
+function updateDailySortButtonUI() {
+  const sortBtn = document.getElementById('btn-toggle-daily-sort');
+  const saveBtn = document.getElementById('btn-save-daily-sort');
+  if (sortBtn) {
+    sortBtn.className = isDailySortMode
+      ? 'btn btn-sm btn-warning text-dark fw-bold'
+      : 'btn btn-sm btn-outline-dark fw-bold';
+    sortBtn.innerHTML = isDailySortMode
+      ? '<i class="bi bi-x-circle"></i> 完成排序模式'
+      : '<i class="bi bi-arrow-down-up"></i> 調整順序';
+  }
+  if (saveBtn) {
+    saveBtn.classList.toggle('d-none', !isDailySortMode);
+  }
+}
+
+function updateDailyBatchBarUI() {
+  const bar = document.getElementById('daily-plan-batch-bar');
+  const badge = document.getElementById('daily-checked-count');
+  if (!bar || !badge) return;
+  const cnt = selectedDailyLocs.size;
+  badge.innerText = `已勾選 ${cnt} 筆`;
+  bar.classList.toggle('d-none', cnt === 0);
+}
+
+export function onDailyPlanChange(planId) {
+  activeDailyPlanId = planId || 'ALL';
+  selectedDailyLocs.clear();
+  renderDailyPlanControls();
+  renderDailyDashboard();
+  updateTabUI();
+  renderDailyItems();
+}
+
+export async function createDailyCustomPlan() {
+  if (!session.id) return alert('請先登入員工編號');
+  const name = prompt('請輸入新的個人化盤點表名稱（例如：早班快盤表）：');
+  if (!name || !name.trim()) return;
+
+  toggleLoader(true, '建立個人化盤點表...');
+  const res = await fetchBackend('saveDailyCustomPlan', {
+    userId: session.id,
+    plan: {
+      planName: name.trim(),
+      locOrder: [],
+      sortOrder: dailyCustomPlans.length + 1
+    }
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('建立失敗：' + (res?.message || '未知錯誤'));
+
+  await loadDailyCustomPlans();
+  activeDailyPlanId = res.plan.planId;
+  renderDailyPlanControls();
+  renderDailyDashboard();
+  updateTabUI();
+  renderDailyItems();
+  showToast(`已建立「${res.plan.planName}」`);
+}
+
+export async function renameDailyCustomPlan() {
+  const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+  if (!plan) return;
+  const nextName = prompt('修改個人化盤點表名稱：', plan.planName);
+  if (!nextName || !nextName.trim()) return;
+
+  toggleLoader(true, '更新盤點表名稱...');
+  const res = await fetchBackend('saveDailyCustomPlan', {
+    userId: session.id,
+    plan: { ...plan, planName: nextName.trim() }
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('更新失敗：' + (res?.message || '未知錯誤'));
+  await loadDailyCustomPlans();
+  renderDailyItems();
+  showToast('已更新盤點表名稱');
+}
+
+export async function deleteDailyCustomPlan() {
+  const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+  if (!plan) return;
+  if (!confirm(`確定要刪除個人化盤點表「${plan.planName}」嗎？`)) return;
+
+  toggleLoader(true, '刪除盤點表中...');
+  const res = await fetchBackend('deleteDailyCustomPlan', {
+    userId: session.id,
+    planId: plan.planId
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('刪除失敗：' + (res?.message || '未知錯誤'));
+  activeDailyPlanId = 'ALL';
+  await loadDailyCustomPlans();
+  renderDailyDashboard();
+  updateTabUI();
+  renderDailyItems();
+  showToast('已刪除個人化盤點表');
+}
+
+export function toggleDailyItemCheck(locCode, checked) {
+  if (checked) selectedDailyLocs.add(locCode);
+  else selectedDailyLocs.delete(locCode);
+  updateDailyBatchBarUI();
+}
+
+export function toggleSelectAllDailyItems(selectAll) {
+  const visible = getScopedDailyItemsForTab();
+  if (selectAll) {
+    visible.forEach(i => selectedDailyLocs.add(i.locCode));
+  } else {
+    selectedDailyLocs.clear();
+  }
+  updateDailyBatchBarUI();
+  renderDailyItems();
+}
+
+export async function batchMoveDailyItemsToPlan() {
+  const targetPlanId = document.getElementById('daily-target-plan-select')?.value || '';
+  if (!targetPlanId) return alert('請先選擇目標個人化盤點表');
+  if (!selectedDailyLocs.size) return alert('請先勾選要移入的藥品');
+
+  const targetPlan = dailyCustomPlans.find(p => p.planId === targetPlanId);
+  if (!targetPlan) return;
+
+  const merged = Array.from(new Set([...(targetPlan.locOrder || []), ...Array.from(selectedDailyLocs)]));
+  toggleLoader(true, `正在將 ${selectedDailyLocs.size} 筆移入「${targetPlan.planName}」...`);
+  const res = await fetchBackend('saveDailyCustomPlan', {
+    userId: session.id,
+    plan: { ...targetPlan, locOrder: merged }
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('移入失敗：' + (res?.message || '未知錯誤'));
+
+  selectedDailyLocs.clear();
+  await loadDailyCustomPlans();
+  renderDailyDashboard();
+  updateTabUI();
+  renderDailyItems();
+  showToast(`已移入「${targetPlan.planName}」`);
+}
+
+export async function batchRemoveDailyItemsFromPlan() {
+  if (activeDailyPlanId === 'ALL') return;
+  const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+  if (!plan || !selectedDailyLocs.size) return;
+
+  const nextOrder = (plan.locOrder || []).filter(code => !selectedDailyLocs.has(code));
+  toggleLoader(true, '正在自本表移除所選藥品...');
+  const res = await fetchBackend('saveDailyCustomPlan', {
+    userId: session.id,
+    plan: { ...plan, locOrder: nextOrder }
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('移除失敗：' + (res?.message || '未知錯誤'));
+
+  selectedDailyLocs.clear();
+  await loadDailyCustomPlans();
+  renderDailyDashboard();
+  updateTabUI();
+  renderDailyItems();
+  showToast('已自本表移除');
+}
+
+export function toggleDailySortMode() {
+  isDailySortMode = !isDailySortMode;
+  updateDailySortButtonUI();
+  renderDailyItems();
+}
+
+export function moveDailyItemOrder(locCode, direction) {
+  const list = getScopedDailyItemsForTab();
+  const idx = list.findIndex(i => i.locCode === locCode);
+  if (idx === -1) return;
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= list.length) return;
+
+  if (activeDailyPlanId !== 'ALL') {
+    const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+    if (!plan) return;
+    const order = list.map(i => i.locCode);
+    const [moved] = order.splice(idx, 1);
+    order.splice(targetIdx, 0, moved);
+    // 保留不在目前分頁的其餘儲位
+    const rest = (plan.locOrder || []).filter(c => !order.includes(c));
+    plan.locOrder = [...order, ...rest];
+  } else {
+    const a = list[idx];
+    const b = list[targetIdx];
+    const tmpOrder = a.sortOrder;
+    a.sortOrder = b.sortOrder;
+    b.sortOrder = tmpOrder;
+    dailyItems.sort((x, y) => (Number(x.sortOrder) || 9999) - (Number(y.sortOrder) || 9999) || String(x.locCode).localeCompare(String(y.locCode)));
+  }
+
+  renderDailyItems();
+}
+
+export async function saveDailyOrderToDb() {
+  if (activeDailyPlanId !== 'ALL') {
+    const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+    if (!plan) return;
+    toggleLoader(true, `儲存「${plan.planName}」順序至資料庫...`);
+    const res = await fetchBackend('saveDailyCustomPlan', {
+      userId: session.id,
+      plan
+    });
+    toggleLoader(false);
+    if (!res || !res.success) return alert('儲存失敗：' + (res?.message || '未知錯誤'));
+    isDailySortMode = false;
+    await loadDailyCustomPlans();
+    renderDailyItems();
+    showToast(`已儲存「${plan.planName}」順序`);
+    return;
+  }
+
+  const payloadArray = dailyItems.map((item, idx) => ({
+    tableId: item.tableId || '',
+    locCode: item.locCode || '',
+    drugCode: item.drugCode || '',
+    drugName: item.drugName || '',
+    sortOrder: idx + 1
+  }));
+
+  toggleLoader(true, '儲存單位每日盤點順序至資料庫...');
+  const res = await fetchBackend('saveAdminSortData', { payloadArray });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('儲存失敗：' + (res?.message || '未知錯誤'));
+
+  isDailySortMode = false;
+  updateDailySortButtonUI();
+  renderDailyItems();
+  showToast('已儲存單位每日盤點順序');
+}
+
+function getOrderedDailyItems() {
+  let list = [...dailyItems];
+  if (activeDailyPlanId !== 'ALL') {
+    const plan = dailyCustomPlans.find(p => p.planId === activeDailyPlanId);
+    const orderList = plan ? (plan.locOrder || []) : [];
+    const orderSet = new Set(orderList);
+    list = list.filter(i => orderSet.has(i.locCode));
+    list.sort((a, b) => {
+      const ia = orderList.indexOf(a.locCode);
+      const ib = orderList.indexOf(b.locCode);
+      return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
+    });
+  } else {
+    list.sort((a, b) => (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) || String(a.locCode).localeCompare(String(b.locCode)));
+  }
+  return list;
+}
+
+function getScopedDailyItemsForTab() {
+  const kwInput = document.getElementById('daily-search-input');
+  const kw = kwInput ? kwInput.value.toLowerCase().trim() : '';
+
+  return getOrderedDailyItems().filter(i => {
+    const matchTab = currentDailyTab === '未盤'
+      ? (!i.hasRecord || i.status === '作廢')
+      : (i.hasRecord && i.status === '成立');
+    if (!matchTab) return false;
+    if (!kw) return true;
+    return (
+      (i.drugCode || '').toLowerCase().includes(kw) ||
+      (i.drugName || '').toLowerCase().includes(kw) ||
+      (i.locCode || '').toLowerCase().includes(kw) ||
+      (i.tableName || '').toLowerCase().includes(kw)
+    );
+  });
+}
+
+function renderSapDiffBanner() {
+  const banner = document.getElementById('daily-sap-diff-banner');
+  if (!banner) return;
+
+  const added = dailySapDiff.addedDrugCodes || [];
+  const removed = dailySapDiff.removedDrugCodes || [];
+
+  if (!dailySapDiff.hasPrevSap || (added.length === 0 && removed.length === 0)) {
+    banner.classList.add('d-none');
+    banner.innerHTML = '';
+    return;
+  }
+
+  const removedHtml = removed.length > 0
+    ? `<div class="small mt-1 text-dark"><strong>已從最新 SAP 移除代碼：</strong>${removed.join('、')}</div>`
+    : '';
+  const addedHtml = added.length > 0
+    ? `<div class="small mt-1 text-dark"><strong>最新 SAP 新增代碼：</strong>${added.join('、')}</div>`
+    : '';
+
+  banner.className = 'alert alert-info py-2 px-3 mb-2 shadow-sm border-info';
+  banner.classList.remove('d-none');
+  banner.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center">
+      <div class="fw-bold small text-dark">
+        <i class="bi bi-bell-fill text-primary me-1"></i>
+        SAP 異動（${dailySapDiff.prevSapDate} ➔ ${dailySapDiff.currentSapDate}）：新增 ${added.length} 項、移除 ${removed.length} 項
+      </div>
+      <button type="button" class="btn-close btn-sm" onclick="document.getElementById('daily-sap-diff-banner').classList.add('d-none')"></button>
+    </div>
+    ${addedHtml}
+    ${removedHtml}
+  `;
 }
 
 export function flushDailyQueue(options = {}) {
@@ -151,12 +516,12 @@ export function flushDailyQueue(options = {}) {
     });
 }
 
-// ==========================================
-// 基礎作業與統一進度小卡
-// ==========================================
-export function initDailyMode() { 
+export function initDailyMode() {
   currentDailyTab = '未盤';
-  switchView('view-daily-app'); 
+  activeDailyPlanId = 'ALL';
+  isDailySortMode = false;
+  selectedDailyLocs.clear();
+  switchView('view-daily-app');
   const searchInput = document.getElementById('daily-search-input');
   if (searchInput) searchInput.value = '';
 
@@ -164,7 +529,7 @@ export function initDailyMode() {
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const dateSelect = document.getElementById('header-date-select');
   if (dateSelect) dateSelect.value = todayStr;
-  loadDailyData(todayStr); 
+  loadDailyData(todayStr);
 }
 
 export function changeDailyDate() {
@@ -175,18 +540,30 @@ export function changeDailyDate() {
     });
     return;
   }
-  loadDailyData(document.getElementById('header-date-select').value); 
+  loadDailyData(document.getElementById('header-date-select').value);
 }
 
 export function loadDailyData(dateStr) {
   if (dateStr && dateStr.includes('-')) dateStr = dateStr.replace(/-/g, '/');
   toggleLoader(true);
-  fetchBackend('getDailyInventoryByDate', { dateStr: dateStr }).then(data => {
+  Promise.all([
+    fetchBackend('getDailyInventoryByDate', { dateStr: dateStr }),
+    loadDailyCustomPlans()
+  ]).then(([data]) => {
     toggleLoader(false);
-    dailyItems = data.items || []; 
+    dailyItems = data.items || [];
+    dailySapDiff = data.sapDiff || {
+      hasPrevSap: false,
+      currentSapDate: '',
+      prevSapDate: '',
+      addedDrugCodes: [],
+      removedDrugCodes: []
+    };
     if (data.selectedDate) document.getElementById('header-date-select').value = data.selectedDate.replace(/\//g, '-');
     applyDailyQueueToLocalState();
     rebuildDailyTables();
+    renderSapDiffBanner();
+    renderDailyPlanControls();
     renderDailyDashboard();
     updateTabUI();
     renderDailyItems();
@@ -201,26 +578,22 @@ export function renderDailyDashboard() {
   const summaryEl = document.getElementById('daily-summary-card');
   if (!summaryEl) return;
 
-  const total = dailyItems.length;
-  const counted = dailyItems.filter(i => i.hasRecord && i.status === '成立').length;
+  const scoped = getOrderedDailyItems();
+  const total = scoped.length;
+  const counted = scoped.filter(i => i.hasRecord && i.status === '成立').length;
   const percent = total > 0 ? Math.round((counted / total) * 100) : 0;
   const isComplete = total > 0 && percent === 100;
 
   summaryEl.innerHTML = `
     <div class="p-2 rounded border ${isComplete ? 'border-success bg-success bg-opacity-10' : 'border-secondary-subtle bg-light'}">
       <div class="d-flex justify-content-between align-items-center mb-1">
-        <span class="fw-bold small text-dark"><i class="bi bi-speedometer2 me-1 text-academic"></i>當日總進度：${counted} / ${total}</span>
+        <span class="fw-bold small text-dark"><i class="bi bi-speedometer2 me-1 text-academic"></i>目前盤點進度：${counted} / ${total}</span>
         <span class="badge ${isComplete ? 'bg-success' : 'bg-academic'}">${percent}%</span>
       </div>
       <div class="progress" style="height: 8px;">
         <div class="progress-bar ${isComplete ? 'bg-success' : 'bg-warning'}" style="width: ${percent}%"></div>
       </div>
     </div>`;
-}
-
-export function enterDailyTable(tableId) {
-  const target = document.getElementById(`daily-sec-${tableId}`);
-  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 export function handleDailyBack() {
@@ -234,26 +607,8 @@ export function handleDailyBack() {
   switchView('view-mode-select');
 }
 
-export function showDailyTableDetailModal(tableId, tableName) {
-  const table = dailyTables.find(t => t.id === tableId);
-  if (!table) return;
-  document.getElementById('modal-drug-name').innerText = `【${tableName}】儲位明細 (當日紀錄)`;
-  const headers = ["儲位碼", "代碼", "藥名", "數量", "人員", "時間", "修改紀錄", "狀態"];
-  document.getElementById('modal-thead').innerHTML = `<tr>${headers.map(h => `<th class="py-2 text-nowrap">${h}</th>`).join('')}</tr>`;
-  const tbodyHtml = table.items.map(item => {
-    const isCounted = item.hasRecord && item.status === '成立';
-    const userName = isCounted ? (item.userName || '系統') : '-';
-    const timeStr = isCounted ? (item.timeStr || '-') : '-';
-    const qtyStr = isCounted ? (item.countedQty !== '' ? item.countedQty : '已盤') : '-';
-    const modifyStr = (isCounted && item.updateUser) ? `<div class="small fw-bold text-dark">${item.updateUser}</div><div class="text-muted" style="font-size: 0.65rem;">${item.updateTime}</div>` : '-';
-    return `<tr class="${isCounted ? 'table-success-light' : ''}"><td class="text-center fw-bold">${item.locCode}</td><td class="text-center">${item.drugCode}</td><td class="text-start text-truncate" style="max-width:150px;">${item.drugName}</td><td class="text-center fw-bold text-academic">${qtyStr}</td><td class="text-center">${userName}</td><td class="text-center small text-secondary">${timeStr}</td><td class="text-center align-middle">${modifyStr}</td><td class="text-center">${isCounted ? '✅' : '❌'}</td></tr>`;
-  }).join('');
-  document.getElementById('modal-tbody').innerHTML = tbodyHtml;
-  new window.bootstrap.Modal(document.getElementById('detailsModal')).show();
-}
-
-export function switchDailyTab(tabName) { 
-  if (currentDailyTab === tabName) return; 
+export function switchDailyTab(tabName) {
+  if (currentDailyTab === tabName) return;
   if (tabName === '已盤' && getDailyQueueCount() > 0) {
     flushDailyQueue({
       showBlockingLoader: true,
@@ -270,7 +625,7 @@ export function switchDailyTab(tabName) {
   const searchInput = document.getElementById('daily-search-input');
   if (searchInput) searchInput.value = '';
   updateTabUI();
-  renderDailyItems(); 
+  renderDailyItems();
 }
 
 export function updateTabUI() {
@@ -280,8 +635,9 @@ export function updateTabUI() {
   btnUn.className = currentDailyTab === '未盤' ? 'nav-link active fw-bold border bg-academic shadow-sm text-white py-2' : 'nav-link fw-bold border text-academic shadow-sm bg-white py-2';
   btnCo.className = currentDailyTab === '已盤' ? 'nav-link active fw-bold border bg-success shadow-sm text-white py-2' : 'nav-link fw-bold border text-success shadow-sm bg-white py-2';
 
-  document.getElementById('count-uncounted').innerText = dailyItems.filter(i => !i.hasRecord || i.status === '作廢').length;
-  document.getElementById('count-counted').innerText = dailyItems.filter(i => i.hasRecord && i.status === '成立').length;
+  const scoped = getOrderedDailyItems();
+  document.getElementById('count-uncounted').innerText = scoped.filter(i => !i.hasRecord || i.status === '作廢').length;
+  document.getElementById('count-counted').innerText = scoped.filter(i => i.hasRecord && i.status === '成立').length;
 }
 
 export function renderDailyItems() {
@@ -291,6 +647,7 @@ export function renderDailyItems() {
 
   const kwInput = document.getElementById('daily-search-input');
   const kw = kwInput ? kwInput.value.toLowerCase().trim() : '';
+  const items = getScopedDailyItemsForTab();
 
   let html = '';
   const pendingCount = getDailyQueueCount();
@@ -305,101 +662,89 @@ export function renderDailyItems() {
       </button>
     </div>`;
 
-  let totalRendered = 0;
+  if (items.length === 0) {
+    html += `<div class="text-center p-5 text-muted fw-bold">${kw ? '查無符合條件的藥品' : '此區皆已盤點完成'}</div>`;
+    area.innerHTML = html;
+    return;
+  }
 
-  dailyTables.forEach(table => {
-    let items = currentDailyTab === '未盤'
-      ? table.items.filter(i => !i.hasRecord || i.status === '作廢')
-      : table.items.filter(i => i.hasRecord && i.status === '成立');
+  items.forEach((item, index) => {
+    const encodedName = btoa(encodeURIComponent(item.drugName || ''));
+    const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
+    const isChecked = selectedDailyLocs.has(item.locCode);
+    const newSapBadge = item.isNewSap ? `<span class="badge bg-info text-dark shadow-sm">SAP 新增</span>` : '';
 
-    if (kw) {
-      items = items.filter(i =>
-        (i.drugCode || '').toLowerCase().includes(kw) ||
-        (i.drugName || '').toLowerCase().includes(kw) ||
-        (i.locCode || '').toLowerCase().includes(kw)
-      );
-    }
+    const sortButtonsHtml = isDailySortMode
+      ? `<div class="d-flex gap-1 ms-auto">
+           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === 0 ? 'disabled' : ''} onclick="moveDailyItemOrder('${item.locCode}', 'up')"><i class="bi bi-arrow-up"></i> 上移</button>
+           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === items.length - 1 ? 'disabled' : ''} onclick="moveDailyItemOrder('${item.locCode}', 'down')"><i class="bi bi-arrow-down"></i> 下移</button>
+         </div>`
+      : '';
 
-    if (items.length === 0) return;
-    totalRendered += items.length;
-
-    const tTot = table.items.length;
-    const tCnt = table.items.filter(i => i.hasRecord && i.status === '成立').length;
-    const safeName = (table.name || '').replace(/'/g, "\\'");
-    const descHtml = table.desc ? `<div class="small text-dark fw-bold mt-1 px-2 py-1 rounded" style="background-color:#fff3cd; border-left:3px solid #ffc107;">${table.desc}</div>` : '';
-
-    html += `
-      <div id="daily-sec-${table.id}" class="mb-3">
-        <div class="d-flex justify-content-between align-items-center bg-academic text-white rounded shadow-sm px-3 py-2 mb-2">
-          <div>
-            <span class="fw-bold fs-6">${table.name}</span>
-            <span class="badge bg-white text-dark ms-1">${tCnt}/${tTot}</span>
-            ${descHtml}
-          </div>
-          <button type="button" class="btn btn-sm btn-light text-dark fw-bold py-0 shadow-sm" onclick="showDailyTableDetailModal('${table.id}', '${safeName}')">
-            <i class="bi bi-list-ul"></i> 明細
-          </button>
-        </div>`;
+    const locBadgeHtml = `<span class="badge bg-warning text-dark border border-dark-subtle shadow-sm"><i class="bi bi-geo-alt-fill"></i> 儲位：${item.locCode}</span>`;
+    const tableBadgeHtml = `<span class="badge bg-white text-dark border border-secondary shadow-sm">${item.tableName || item.tableId}</span>`;
+    const checkboxHtml = `<input type="checkbox" class="form-check-input mt-1 flex-shrink-0" style="width:1.15rem; height:1.15rem; cursor:pointer;" ${isChecked ? 'checked' : ''} onchange="toggleDailyItemCheck('${item.locCode}', this.checked)">`;
 
     if (currentDailyTab === '未盤') {
-      items.forEach((item, index) => {
-        const encodedName = btoa(encodeURIComponent(item.drugName || ''));
-        const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
-        let hintHtml = '';
-        if (item.infoNotice && item.infoNotice !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點注意：${item.infoNotice}</div>`;
-        if (item.infoMemo && item.infoMemo !== '') hintHtml += `<div class="text-secondary small mb-1" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${item.infoMemo}</div>`;
-        const lastRecordHtml = item.lastQty !== '無'
-          ? `<div class="bg-light border rounded p-2 mb-2 d-flex justify-content-between align-items-center shadow-sm"><span class="text-secondary small fw-bold"><i class="bi bi-clock-history"></i> 前次紀錄 (${item.lastTime}):</span><span class="text-academic fw-bold" style="font-size: 1.8rem; line-height: 1;">${item.lastQty}</span></div>`
-          : `<div class="bg-light border rounded p-2 mb-2 text-center text-muted small shadow-sm">尚無歷史盤點紀錄</div>`;
+      let hintHtml = '';
+      if (item.infoNotice && item.infoNotice !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點注意：${item.infoNotice}</div>`;
+      if (item.infoMemo && item.infoMemo !== '') hintHtml += `<div class="text-secondary small mb-1" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${item.infoMemo}</div>`;
+      const lastRecordHtml = item.lastQty !== '無'
+        ? `<div class="bg-light border rounded p-2 mb-2 d-flex justify-content-between align-items-center shadow-sm"><span class="text-secondary small fw-bold"><i class="bi bi-clock-history"></i> 前次紀錄 (${item.lastTime}):</span><span class="text-academic fw-bold" style="font-size: 1.8rem; line-height: 1;">${item.lastQty}</span></div>`
+        : `<div class="bg-light border rounded p-2 mb-2 text-center text-muted small shadow-sm">尚無歷史盤點紀錄</div>`;
 
-        html += `
-          <div class="card drug-card mb-3 shadow-sm border-0" style="border-left: 6px solid ${borderColor} !important;">
-            <div class="card-body p-3">
-              <div class="fw-bold fs-5 text-dark mb-1">${item.drugName}</div>
-              <div class="d-flex flex-wrap gap-1 mb-2">
-                <span class="badge bg-academic shadow-sm">${item.tableName}</span>
-                <span class="badge bg-white text-dark border border-secondary shadow-sm">儲位: ${item.locCode}</span>
-              </div>
-              ${hintHtml ? `<div class="bg-light rounded p-2 mb-2 border border-danger border-opacity-25">${hintHtml}</div>` : ''}
-              ${lastRecordHtml}
-              <div class="input-group shadow-sm mt-2">
-                <input type="number" id="qty-${item.locCode}" class="form-control form-control-lg bg-white fw-bold text-center border-secondary" placeholder="本次數量" inputmode="numeric" pattern="[0-9]*" onkeydown="if(event.key === 'Enter') submitDailyOne('${item.locCode}', '${item.drugCode}', decodeURIComponent(atob('${encodedName}')), '${item.tableId}')">
-                <button class="btn btn-outline-secondary px-3 fw-bold bg-light border-secondary" type="button" onclick="openCalculator('qty-${item.locCode}', decodeURIComponent(atob('${encodedName}')))"><i class="bi bi-calculator fs-5"></i></button>
-                <button class="btn btn-academic px-4 fw-bold fs-5" onclick="submitDailyOne('${item.locCode}', '${item.drugCode}', decodeURIComponent(atob('${encodedName}')), '${item.tableId}')">送出</button>
-              </div>
+      html += `
+        <div class="card drug-card mb-3 shadow-sm border-0" style="border-left: 6px solid ${borderColor} !important;">
+          <div class="card-body p-3">
+            <div class="d-flex align-items-start gap-2 mb-1">
+              ${checkboxHtml}
+              <div class="fw-bold fs-5 text-dark flex-grow-1">${item.drugName}</div>
             </div>
-          </div>`;
-      });
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
+              ${locBadgeHtml}
+              ${tableBadgeHtml}
+              ${newSapBadge}
+              ${sortButtonsHtml}
+            </div>
+            ${hintHtml ? `<div class="bg-light rounded p-2 mb-2 border border-danger border-opacity-25">${hintHtml}</div>` : ''}
+            ${lastRecordHtml}
+            <div class="input-group shadow-sm mt-2">
+              <input type="number" id="qty-${item.locCode}" class="form-control form-control-lg bg-white fw-bold text-center border-secondary" placeholder="本次數量" inputmode="numeric" pattern="[0-9]*" onkeydown="if(event.key === 'Enter') submitDailyOne('${item.locCode}', '${item.drugCode}', decodeURIComponent(atob('${encodedName}')), '${item.tableId}')">
+              <button class="btn btn-outline-secondary px-3 fw-bold bg-light border-secondary" type="button" onclick="openCalculator('qty-${item.locCode}', decodeURIComponent(atob('${encodedName}')))"><i class="bi bi-calculator fs-5"></i></button>
+              <button class="btn btn-academic px-4 fw-bold fs-5" onclick="submitDailyOne('${item.locCode}', '${item.drugCode}', decodeURIComponent(atob('${encodedName}')), '${item.tableId}')">送出</button>
+            </div>
+          </div>
+        </div>`;
     } else {
-      items.forEach((item, index) => {
-        const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
-        const updateInfo = (item.updateUser && item.updateTime) ? ` <span class="ms-1 badge bg-warning text-dark shadow-sm" style="font-size:0.65rem;"><i class="bi bi-pencil-square"></i> ${item.updateUser} 修改</span>` : '';
-        html += `
-          <div class="card drug-card mb-2 shadow-sm border-0" style="border-left: 6px solid ${borderColor} !important;">
-            <div class="card-body p-2">
-              <div class="d-flex justify-content-between mb-1">
-                <div class="fw-bold text-dark text-truncate" style="max-width: 70%;">${item.drugName}</div>
-                <div class="small text-muted text-end" style="font-size:0.75rem;">${item.timeStr}${updateInfo}</div>
+      const updateInfo = (item.updateUser && item.updateTime) ? ` <span class="ms-1 badge bg-warning text-dark shadow-sm" style="font-size:0.65rem;"><i class="bi bi-pencil-square"></i> ${item.updateUser} 修改</span>` : '';
+      html += `
+        <div class="card drug-card mb-2 shadow-sm border-0" style="border-left: 6px solid ${borderColor} !important;">
+          <div class="card-body p-2">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+              <div class="d-flex align-items-center gap-2" style="max-width: 72%;">
+                ${checkboxHtml}
+                <div class="fw-bold text-dark text-truncate">${item.drugName}</div>
               </div>
-              <div class="small text-secondary mb-2"><span class="badge bg-success">已盤點</span><span class="ms-1">儲位: ${item.locCode}</span></div>
-              <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top">
-                <div class="fs-4 fw-bold text-success">${item.countedQty}</div>
-                <div>
-                  <button class="btn btn-sm btn-outline-primary py-0 me-1" onclick="editDailyQty('${item.locCode}', '${item.countedQty}')">修改</button>
-                  <button class="btn btn-sm btn-outline-danger py-0" onclick="toggleDailyStatus('${item.locCode}', '作廢')">作廢</button>
-                </div>
+              <div class="small text-muted text-end" style="font-size:0.75rem;">${item.timeStr}${updateInfo}</div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-1 small text-secondary mb-2">
+              <span class="badge bg-success">已盤點</span>
+              ${locBadgeHtml}
+              ${tableBadgeHtml}
+              ${newSapBadge}
+              ${sortButtonsHtml}
+            </div>
+            <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top">
+              <div class="fs-4 fw-bold text-success">${item.countedQty}</div>
+              <div>
+                <button class="btn btn-sm btn-outline-primary py-0 me-1" onclick="editDailyQty('${item.locCode}', '${item.countedQty}')">修改</button>
+                <button class="btn btn-sm btn-outline-danger py-0" onclick="toggleDailyStatus('${item.locCode}', '作廢')">作廢</button>
               </div>
             </div>
-          </div>`;
-      });
+          </div>
+        </div>`;
     }
-
-    html += `</div>`;
   });
-
-  if (totalRendered === 0) {
-    html += `<div class="text-center p-5 text-muted fw-bold">${kw ? '查無符合條件的藥品' : '此區皆已盤點完成'}</div>`;
-  }
 
   area.innerHTML = html;
 }
@@ -490,7 +835,7 @@ export async function editDailyQty(locCode, currentQty) {
     new window.bootstrap.Modal(document.getElementById('editQtyModal')).show();
     document.getElementById('editQtyModal').addEventListener('shown.bs.modal', () => { input.focus(); input.select(); }, { once: true });
   });
-  if (newQty === null || newQty === "") return; 
+  if (newQty === null || newQty === '') return;
   const oldQty = item.countedQty;
   item.countedQty = newQty;
   renderDailyItems();
@@ -513,7 +858,7 @@ export async function toggleDailyStatus(locCode, newStatus) {
       document.getElementById('void-drug-info').innerText = item.countedQty;
       new window.bootstrap.Modal(document.getElementById('voidConfirmModal')).show();
     });
-    if (!isConfirmed) return; 
+    if (!isConfirmed) return;
   }
   const oldStatus = item.status;
   item.status = newStatus;
@@ -527,7 +872,7 @@ export async function toggleDailyStatus(locCode, newStatus) {
 
 window.resolveEditQtyModal = window.resolveEditQtyModal || null;
 window.resolveVoidModal = window.resolveVoidModal || null;
-window.confirmEditQty = () => { const val = document.getElementById('edit-qty-input').value; if (val === '') return alert('請輸入數量'); window.bootstrap.Modal.getInstance(document.getElementById('editQtyModal')).hide(); if(window.resolveEditQtyModal) window.resolveEditQtyModal(val); };
-window.cancelEditQty = () => { window.bootstrap.Modal.getInstance(document.getElementById('editQtyModal')).hide(); if(window.resolveEditQtyModal) window.resolveEditQtyModal(null); };
-window.confirmVoid = () => { window.bootstrap.Modal.getInstance(document.getElementById('voidConfirmModal')).hide(); if(window.resolveVoidModal) window.resolveVoidModal(true); };
-window.cancelVoid = () => { window.bootstrap.Modal.getInstance(document.getElementById('voidConfirmModal')).hide(); if(window.resolveVoidModal) window.resolveVoidModal(false); };
+window.confirmEditQty = () => { const val = document.getElementById('edit-qty-input').value; if (val === '') return alert('請輸入數量'); window.bootstrap.Modal.getInstance(document.getElementById('editQtyModal')).hide(); if (window.resolveEditQtyModal) window.resolveEditQtyModal(val); };
+window.cancelEditQty = () => { window.bootstrap.Modal.getInstance(document.getElementById('editQtyModal')).hide(); if (window.resolveEditQtyModal) window.resolveEditQtyModal(null); };
+window.confirmVoid = () => { window.bootstrap.Modal.getInstance(document.getElementById('voidConfirmModal')).hide(); if (window.resolveVoidModal) window.resolveVoidModal(true); };
+window.cancelVoid = () => { window.bootstrap.Modal.getInstance(document.getElementById('voidConfirmModal')).hide(); if (window.resolveVoidModal) window.resolveVoidModal(false); };
