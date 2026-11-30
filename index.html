@@ -227,6 +227,46 @@
     <!-- 盤點進度統一小卡 -->
     <div id="daily-summary-card" class="mb-2"></div>
 
+    <!-- 個人化盤點表與排序工具列 -->
+    <div id="daily-custom-plan-bar" class="border rounded bg-light p-2 mb-2">
+      <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <span class="small fw-bold text-dark"><i class="bi bi-collection"></i> 盤點表檢視：</span>
+          <select id="daily-plan-select" class="form-select form-select-sm border-secondary fw-bold w-auto" onchange="onDailyPlanChange(this.value)"></select>
+          <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="createDailyCustomPlan()">+ 新增個人表</button>
+          <button type="button" id="btn-rename-daily-plan" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="renameDailyCustomPlan()">改名</button>
+          <button type="button" id="btn-delete-daily-plan" class="btn btn-sm btn-outline-danger fw-bold d-none" onclick="deleteDailyCustomPlan()">刪除表</button>
+        </div>
+        <div class="d-flex flex-wrap gap-1 align-items-center">
+          <button type="button" id="btn-toggle-daily-sort" class="btn btn-sm btn-outline-dark fw-bold" onclick="toggleDailySortMode()">
+            <i class="bi bi-arrow-down-up"></i> 調整順序
+          </button>
+          <button type="button" id="btn-save-daily-sort" class="btn btn-sm btn-success fw-bold d-none" onclick="saveDailyOrderToDb()">
+            <i class="bi bi-check2-circle"></i> 儲存順序
+          </button>
+        </div>
+      </div>
+
+      <!-- 個人化盤點表勾選與批次移入列 -->
+      <div id="daily-plan-batch-bar" class="mt-2 pt-2 border-top d-none">
+        <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+            <span class="badge bg-primary" id="daily-checked-count">已勾選 0 筆</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(true)">全選目前顯示</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(false)">取消全選</button>
+          </div>
+          <div class="d-flex flex-wrap gap-1 align-items-center">
+            <select id="daily-target-plan-select" class="form-select form-select-sm border-primary fw-bold w-auto"></select>
+            <button type="button" class="btn btn-sm btn-primary fw-bold py-0" onclick="batchMoveDailyItemsToPlan()">批次移入所選表</button>
+            <button type="button" id="btn-batch-remove-plan" class="btn btn-sm btn-outline-danger fw-bold py-0 d-none" onclick="batchRemoveDailyItemsFromPlan()">自本表移除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SAP 異動提示區 -->
+    <div id="daily-sap-diff-banner" class="d-none mb-2"></div>
+
     <!-- 未盤 / 已盤 分頁籤 + 搜尋框 -->
     <ul class="nav nav-pills nav-fill gap-2 mb-2" id="daily-tabs">
       <li class="nav-item"><button type="button" class="nav-link active fw-bold border bg-academic shadow-sm text-white py-2" id="btn-tab-uncounted" onclick="switchDailyTab('未盤')">未盤點 (<span id="count-uncounted">0</span>)</button></li>
@@ -238,7 +278,7 @@
     </div>
   </div>
 
-  <!-- 直接展開的各盤點表分段清單 -->
+  <!-- 每日盤點清單 -->
   <div id="daily-list-area" class="flex-grow-1 overflow-auto px-1 pb-4"></div>
 </div>
 
@@ -894,6 +934,23 @@
               <button type="button" class="btn btn-sm btn-academic py-0 fw-bold text-nowrap" onclick="openLocEditModal('')">+ 新增儲位</button>
             </div>
           </div>
+
+          <!-- 選中盤點表底下的批次勾選移動工具列 -->
+          <div id="hier-batch-move-bar" class="bg-primary bg-opacity-10 border-bottom px-2 py-2 d-none">
+            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+              <div class="d-flex flex-wrap gap-2 align-items-center">
+                <span class="badge bg-primary" id="hier-checked-count">已選 0 個儲位</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllHierLocs(true)">全選本表</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllHierLocs(false)">取消全選</button>
+              </div>
+              <div class="d-flex flex-wrap gap-1 align-items-center">
+                <select id="hier-batch-target-table" class="form-select form-select-sm border-primary fw-bold w-auto" onchange="syncHierBatchTargetSegments()"></select>
+                <select id="hier-batch-target-seg" class="form-select form-select-sm border-primary fw-bold w-auto"></select>
+                <button type="button" class="btn btn-sm btn-primary fw-bold py-0" onclick="batchMoveSelectedHierLocs()">批次移動</button>
+              </div>
+            </div>
+          </div>
+
           <div id="hier-segments-container" class="p-2" style="max-height: 68vh; overflow-y: auto;"></div>
         </div>
       </div>
