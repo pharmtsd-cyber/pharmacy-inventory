@@ -21,7 +21,7 @@ let areaModalInstance = null;
 let tableModalInstance = null;
 let locModalInstance = null;
 let hasUnsavedHierChanges = false;
-
+let selectedHierLocCodes = new Set();
 
 const collapsedTableSegs = new Set();
 const collapsedLocSegs = new Set();
@@ -1582,4 +1582,84 @@ export function deleteLocItem(locCode) {
   if (!confirm(`確定要刪除儲位「${locCode}」嗎？`)) return;
   hierLocations = hierLocations.filter(l => l.loc_code !== locCode);
   saveHierarchyOnly('已刪除儲位');
+}
+
+function syncHierBatchMoveUI() {
+  const bar = document.getElementById('hier-batch-move-bar');
+  const countBadge = document.getElementById('hier-checked-count');
+  const tblSel = document.getElementById('hier-batch-target-table');
+  if (!bar || !countBadge) return;
+
+  const validCodesInCurrentTable = new Set(
+    hierLocations.filter(l => l.table_id === selectedTableId).map(l => l.loc_code)
+  );
+  for (const c of Array.from(selectedHierLocCodes)) {
+    if (!validCodesInCurrentTable.has(c)) selectedHierLocCodes.delete(c);
+  }
+
+  const cnt = selectedHierLocCodes.size;
+  countBadge.innerText = `已選 ${cnt} 個儲位`;
+  bar.classList.toggle('d-none', cnt === 0 || !selectedTableId);
+
+  if (tblSel && cnt > 0) {
+    const prevVal = tblSel.value || selectedTableId;
+    tblSel.innerHTML = hierTables.map(t =>
+      `<option value="${t.table_id}" ${t.table_id === prevVal ? 'selected' : ''}>${t.table_id} - ${t.table_name}</option>`
+    ).join('');
+    syncHierBatchTargetSegments();
+  }
+}
+
+export function syncHierBatchTargetSegments() {
+  const tblSel = document.getElementById('hier-batch-target-table');
+  const segSel = document.getElementById('hier-batch-target-seg');
+  if (!tblSel || !segSel) return;
+
+  const targetTblId = tblSel.value;
+  const segs = hierSegments
+    .filter(s => s.table_id === targetTblId && Number(s.segment_no) > 0)
+    .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
+
+  let opts = `<option value="0">POOL（分段 0）</option>`;
+  segs.forEach((s, idx) => {
+    const sNo = Number(s.segment_no);
+    opts += `<option value="${sNo}">分段 #${idx + 1}（${s.segment_name || `第 ${sNo} 分段`}）</option>`;
+  });
+  segSel.innerHTML = opts;
+}
+
+export function toggleHierLocCheck(locCode, checked) {
+  if (checked) selectedHierLocCodes.add(locCode);
+  else selectedHierLocCodes.delete(locCode);
+  syncHierBatchMoveUI();
+}
+
+export function toggleSelectAllHierLocs(selectAll) {
+  if (!selectedTableId) return;
+  const locs = hierLocations.filter(l => l.table_id === selectedTableId);
+  if (selectAll) locs.forEach(l => selectedHierLocCodes.add(l.loc_code));
+  else selectedHierLocCodes.clear();
+  syncHierBatchMoveUI();
+  renderLocationsColumn();
+}
+
+export function batchMoveSelectedHierLocs() {
+  if (!selectedHierLocCodes.size) return alert('請先勾選要移動的儲位');
+  const targetTblId = document.getElementById('hier-batch-target-table')?.value;
+  const targetSegNo = Number(document.getElementById('hier-batch-target-seg')?.value) || 0;
+  if (!targetTblId) return alert('請選擇目標盤點表');
+
+  let movedCount = 0;
+  hierLocations.forEach(l => {
+    if (l.table_id === selectedTableId && selectedHierLocCodes.has(l.loc_code)) {
+      l.table_id = targetTblId;
+      l.segment_no = targetSegNo;
+      l.row_no = String(targetSegNo);
+      movedCount++;
+    }
+  });
+
+  selectedHierLocCodes.clear();
+  syncHierBatchMoveUI();
+  saveHierarchyOnly(`已批次移動 ${movedCount} 個儲位至 ${targetTblId}`);
 }
