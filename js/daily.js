@@ -10,6 +10,7 @@ export let dailyCustomPlans = [];
 export let activeDailyPlanId = 'ALL'; // 'ALL' = 全部品項（預設不隱藏）
 export let isDailySortMode = false;
 export let showHiddenDailyItems = false;
+export let isDailyHeaderCollapsed = false;
 export let selectedDailyLocs = new Set();
 export let dailySapDiff = {
   hasPrevSap: false,
@@ -99,6 +100,18 @@ function getActiveCustomPlan() {
   return dailyCustomPlans.find(p => p.planId === activeDailyPlanId) || null;
 }
 
+export function toggleDailyHeaderCollapse() {
+  isDailyHeaderCollapsed = !isDailyHeaderCollapsed;
+  const bodyEl = document.getElementById('daily-header-collapsible');
+  const btnEl = document.getElementById('btn-toggle-daily-header');
+  if (bodyEl) bodyEl.classList.toggle('d-none', isDailyHeaderCollapsed);
+  if (btnEl) {
+    btnEl.innerHTML = isDailyHeaderCollapsed
+      ? '<i class="bi bi-chevron-down"></i> 展開'
+      : '<i class="bi bi-chevron-up"></i> 收合';
+  }
+}
+
 export async function loadDailyCustomPlans() {
   if (!session.id) {
     dailyCustomPlans = [];
@@ -110,8 +123,12 @@ export async function loadDailyCustomPlans() {
   try {
     const res = await fetchBackend('getDailyCustomPlans', { userId: session.id });
     if (res && res.success && Array.isArray(res.plans)) {
+      const uid = String(session.id || '').trim().toUpperCase();
       dailyCustomPlans = res.plans.map(p => ({
         ...p,
+        isOwner: p.isOwner !== undefined ? !!p.isOwner : (String(p.userId || '').trim().toUpperCase() === uid),
+        isPublic: !!p.isPublic,
+        ownerName: p.ownerName || p.userId || '',
         locOrder: Array.isArray(p.locOrder) ? p.locOrder : [],
         hiddenLocs: Array.isArray(p.hiddenLocs) ? p.hiddenLocs : []
       }));
@@ -128,6 +145,7 @@ export async function loadDailyCustomPlans() {
 
 function renderDailyPlanControls() {
   const sel = document.getElementById('daily-plan-select');
+  const pubBtn = document.getElementById('btn-toggle-daily-plan-public');
   const renameBtn = document.getElementById('btn-rename-daily-plan');
   const delBtn = document.getElementById('btn-delete-daily-plan');
   const targetSel = document.getElementById('daily-target-plan-select');
@@ -138,15 +156,31 @@ function renderDailyPlanControls() {
   if (sel) {
     let opts = `<option value="ALL" ${activeDailyPlanId === 'ALL' ? 'selected' : ''}>全部品項（預設/單位順序）</option>`;
     dailyCustomPlans.forEach(p => {
-      opts += `<option value="${p.planId}" ${activeDailyPlanId === p.planId ? 'selected' : ''}>${p.planName} (${p.locOrder.length})</option>`;
+      const tag = p.isOwner
+        ? (p.isPublic ? '[我的·公開]' : '[我的]')
+        : `[公開·${p.ownerName || p.userId}]`;
+      opts += `<option value="${p.planId}" ${activeDailyPlanId === p.planId ? 'selected' : ''}>${tag} ${p.planName} (${p.locOrder.length})</option>`;
     });
     sel.innerHTML = opts;
   }
 
   const activePlan = getActiveCustomPlan();
   const isCustom = !!activePlan;
-  if (renameBtn) renameBtn.classList.toggle('d-none', !isCustom);
-  if (delBtn) delBtn.classList.toggle('d-none', !isCustom);
+  const canManage = isCustom && !!activePlan.isOwner;
+
+  if (pubBtn) {
+    pubBtn.classList.toggle('d-none', !canManage);
+    if (canManage) {
+      pubBtn.className = activePlan.isPublic
+        ? 'btn btn-sm btn-success fw-bold'
+        : 'btn btn-sm btn-outline-info text-dark fw-bold';
+      pubBtn.innerHTML = activePlan.isPublic
+        ? '<i class="bi bi-globe2"></i> 公開中'
+        : '<i class="bi bi-lock"></i> 不公開';
+    }
+  }
+  if (renameBtn) renameBtn.classList.toggle('d-none', !canManage);
+  if (delBtn) delBtn.classList.toggle('d-none', !canManage);
   if (removeBtn) removeBtn.classList.toggle('d-none', !isCustom);
 
   if (hiddenToggleBtn) {
@@ -161,9 +195,10 @@ function renderDailyPlanControls() {
       : `<i class="bi bi-eye"></i> 顯示已隱藏 (<span id="daily-hidden-count">${hCnt}</span>)`;
   }
 
+  const editablePlans = dailyCustomPlans.filter(p => p.isOwner);
   if (targetSel) {
-    targetSel.innerHTML = dailyCustomPlans.length
-      ? dailyCustomPlans.map(p => `<option value="${p.planId}">${p.planName}</option>`).join('')
+    targetSel.innerHTML = editablePlans.length
+      ? editablePlans.map(p => `<option value="${p.planId}">${p.planName}${p.isPublic ? ' (公開)' : ''}</option>`).join('')
       : '<option value="">請先按「+ 新增個人表」</option>';
   }
 
@@ -171,12 +206,31 @@ function renderDailyPlanControls() {
   updateDailySortButtonUI();
 }
 
+export async function toggleDailyPlanPublic() {
+  const plan = getActiveCustomPlan();
+  if (!plan || !plan.isOwner) return;
+  const nextPublic = !plan.isPublic;
+
+  toggleLoader(true, nextPublic ? '設為公開盤點表...' : '設為不公開盤點表...');
+  const res = await fetchBackend('saveDailyCustomPlan', {
+    userId: session.id,
+    plan: {
+      ...plan,
+      ownerName: plan.ownerName || session.name || session.id,
+      isPublic: nextPublic
+    }
+  });
+  toggleLoader(false);
+  if (!res || !res.success) return alert('更新公開狀態失敗：' + (res?.message || '未知錯誤'));
+  await loadDailyCustomPlans();
+  showToast(nextPublic ? '已公開此盤點表，同單位藥師可使用此順序' : '已改為不公開');
+}
+
 export function toggleShowHiddenDailyItems() {
   const activePlan = getActiveCustomPlan();
   if (!activePlan) return;
   showHiddenDailyItems = !showHiddenDailyItems;
   renderDailyPlanControls();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
 }
@@ -191,18 +245,21 @@ export async function toggleHideDailyItemInPlan(locCode) {
   plan.hiddenLocs = Array.from(set);
 
   renderDailyPlanControls();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
 
-  try {
-    await fetchBackend('saveDailyCustomPlan', {
-      userId: session.id,
-      plan
-    });
-    showToast(willHide ? '已隱藏此品項（可點「顯示已隱藏」切換查看）' : '已取消隱藏此品項');
-  } catch (e) {
-    showToast('隱藏設定同步失敗，請稍後再試', 'delete');
+  if (plan.isOwner) {
+    try {
+      await fetchBackend('saveDailyCustomPlan', {
+        userId: session.id,
+        plan
+      });
+      showToast(willHide ? '已隱藏此品項' : '已取消隱藏此品項');
+    } catch (e) {
+      showToast('隱藏設定同步失敗，請稍後再試', 'delete');
+    }
+  } else {
+    showToast(willHide ? '已暫時隱藏此品項（僅套用於目前畫面）' : '已取消隱藏此品項');
   }
 }
 
@@ -238,7 +295,6 @@ export function onDailyPlanChange(planId) {
   }
   selectedDailyLocs.clear();
   renderDailyPlanControls();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
 }
@@ -247,12 +303,15 @@ export async function createDailyCustomPlan() {
   if (!session.id) return alert('請先登入員工編號');
   const name = prompt('請輸入新的個人化盤點表名稱（例如：早班快盤表）：');
   if (!name || !name.trim()) return;
+  const isPublic = confirm('是否要將此個人盤點表設為「公開」，讓同單位其他藥師也能使用這個順序盤點？\n\n按「確定」＝公開\n按「取消」＝不公開');
 
   toggleLoader(true, '建立個人化盤點表...');
   const res = await fetchBackend('saveDailyCustomPlan', {
     userId: session.id,
     plan: {
       planName: name.trim(),
+      ownerName: session.name || session.id,
+      isPublic,
       locOrder: [],
       hiddenLocs: [],
       sortOrder: dailyCustomPlans.length + 1
@@ -265,15 +324,14 @@ export async function createDailyCustomPlan() {
   activeDailyPlanId = res.plan.planId;
   showHiddenDailyItems = false;
   renderDailyPlanControls();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
-  showToast(`已建立「${res.plan.planName}」`);
+  showToast(`已建立「${res.plan.planName}」${isPublic ? '（公開）' : '（不公開）'}`);
 }
 
 export async function renameDailyCustomPlan() {
   const plan = getActiveCustomPlan();
-  if (!plan) return;
+  if (!plan || !plan.isOwner) return;
   const nextName = prompt('修改個人化盤點表名稱：', plan.planName);
   if (!nextName || !nextName.trim()) return;
 
@@ -291,7 +349,7 @@ export async function renameDailyCustomPlan() {
 
 export async function deleteDailyCustomPlan() {
   const plan = getActiveCustomPlan();
-  if (!plan) return;
+  if (!plan || !plan.isOwner) return;
   if (!confirm(`確定要刪除個人化盤點表「${plan.planName}」嗎？`)) return;
 
   toggleLoader(true, '刪除盤點表中...');
@@ -304,7 +362,6 @@ export async function deleteDailyCustomPlan() {
   activeDailyPlanId = 'ALL';
   showHiddenDailyItems = false;
   await loadDailyCustomPlans();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
   showToast('已刪除個人化盤點表');
@@ -332,8 +389,8 @@ export async function batchMoveDailyItemsToPlan() {
   if (!targetPlanId) return alert('請先選擇目標個人化盤點表');
   if (!selectedDailyLocs.size) return alert('請先勾選要移入的藥品');
 
-  const targetPlan = dailyCustomPlans.find(p => p.planId === targetPlanId);
-  if (!targetPlan) return;
+  const targetPlan = dailyCustomPlans.find(p => p.planId === targetPlanId && p.isOwner);
+  if (!targetPlan) return alert('只能移入您自己建立的個人化盤點表');
 
   const merged = Array.from(new Set([...(targetPlan.locOrder || []), ...Array.from(selectedDailyLocs)]));
   toggleLoader(true, `正在將 ${selectedDailyLocs.size} 筆移入「${targetPlan.planName}」...`);
@@ -346,7 +403,6 @@ export async function batchMoveDailyItemsToPlan() {
 
   selectedDailyLocs.clear();
   await loadDailyCustomPlans();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
   showToast(`已移入「${targetPlan.planName}」`);
@@ -358,6 +414,17 @@ export async function batchRemoveDailyItemsFromPlan() {
 
   const nextOrder = (plan.locOrder || []).filter(code => !selectedDailyLocs.has(code));
   const nextHidden = (plan.hiddenLocs || []).filter(code => !selectedDailyLocs.has(code));
+
+  if (!plan.isOwner) {
+    plan.locOrder = nextOrder;
+    plan.hiddenLocs = nextHidden;
+    selectedDailyLocs.clear();
+    updateTabUI();
+    renderDailyItems();
+    showToast('已自目前畫面移除（不會修改原作者公開表）');
+    return;
+  }
+
   toggleLoader(true, '正在自本表移除所選藥品...');
   const res = await fetchBackend('saveDailyCustomPlan', {
     userId: session.id,
@@ -368,7 +435,6 @@ export async function batchRemoveDailyItemsFromPlan() {
 
   selectedDailyLocs.clear();
   await loadDailyCustomPlans();
-  renderDailyDashboard();
   updateTabUI();
   renderDailyItems();
   showToast('已自本表移除');
@@ -416,6 +482,14 @@ export function moveDailyItemOrder(locCode, direction) {
 export async function saveDailyOrderToDb() {
   const plan = getActiveCustomPlan();
   if (plan) {
+    if (!plan.isOwner) {
+      isDailySortMode = false;
+      updateDailySortButtonUI();
+      renderDailyItems();
+      showToast('已套用目前調整順序（公開表原作者設定維持不變）');
+      return;
+    }
+
     toggleLoader(true, `儲存「${plan.planName}」順序與隱藏設定至資料庫...`);
     const res = await fetchBackend('saveDailyCustomPlan', {
       userId: session.id,
@@ -468,7 +542,6 @@ function getOrderedDailyItems() {
       return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
     });
   } else {
-    // 全部品項（預設）不隱藏
     list.sort((a, b) => (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) || String(a.locCode).localeCompare(String(b.locCode)));
   }
   return list;
@@ -601,8 +674,15 @@ export function initDailyMode() {
   activeDailyPlanId = 'ALL';
   isDailySortMode = false;
   showHiddenDailyItems = false;
+  isDailyHeaderCollapsed = false;
   selectedDailyLocs.clear();
   switchView('view-daily-app');
+
+  const bodyEl = document.getElementById('daily-header-collapsible');
+  const btnEl = document.getElementById('btn-toggle-daily-header');
+  if (bodyEl) bodyEl.classList.remove('d-none');
+  if (btnEl) btnEl.innerHTML = '<i class="bi bi-chevron-up"></i> 收合';
+
   const searchInput = document.getElementById('daily-search-input');
   if (searchInput) searchInput.value = '';
 
@@ -645,7 +725,6 @@ export function loadDailyData(dateStr) {
     rebuildDailyTables();
     renderSapDiffBanner();
     renderDailyPlanControls();
-    renderDailyDashboard();
     updateTabUI();
     renderDailyItems();
     if (getDailyQueueCount() > 0) startDailyAutoSyncTimer();
@@ -653,28 +732,6 @@ export function loadDailyData(dateStr) {
     toggleLoader(false);
     document.getElementById('daily-list-area').innerHTML = `<div class="text-center p-5 text-danger fw-bold">讀取失敗：${err?.message || '未知錯誤'}</div>`;
   });
-}
-
-export function renderDailyDashboard() {
-  const summaryEl = document.getElementById('daily-summary-card');
-  if (!summaryEl) return;
-
-  const scoped = getOrderedDailyItems();
-  const total = scoped.length;
-  const counted = scoped.filter(i => i.hasRecord && i.status === '成立').length;
-  const percent = total > 0 ? Math.round((counted / total) * 100) : 0;
-  const isComplete = total > 0 && percent === 100;
-
-  summaryEl.innerHTML = `
-    <div class="p-2 rounded border ${isComplete ? 'border-success bg-success bg-opacity-10' : 'border-secondary-subtle bg-light'}">
-      <div class="d-flex justify-content-between align-items-center mb-1">
-        <span class="fw-bold small text-dark"><i class="bi bi-speedometer2 me-1 text-academic"></i>目前盤點進度：${counted} / ${total}</span>
-        <span class="badge ${isComplete ? 'bg-success' : 'bg-academic'}">${percent}%</span>
-      </div>
-      <div class="progress" style="height: 8px;">
-        <div class="progress-bar ${isComplete ? 'bg-success' : 'bg-warning'}" style="width: ${percent}%"></div>
-      </div>
-    </div>`;
 }
 
 export function handleDailyBack() {
@@ -930,7 +987,6 @@ export async function submitDailyOne(loc, dCode, dName, tId) {
     if (navigator.vibrate) navigator.vibrate(50);
     updateTabUI();
     updateDailyPendingUI();
-    renderDailyDashboard();
     renderDailyItems();
 
     startDailyAutoSyncTimer();
@@ -988,11 +1044,10 @@ export async function toggleDailyStatus(locCode, newStatus) {
   const oldStatus = item.status;
   item.status = newStatus;
   updateTabUI();
-  renderDailyDashboard();
   renderDailyItems();
   fetchBackend('modifyDailyRecord', { sn: item.sn, newQty: '', newStatus: newStatus, userId: session.id, userName: session.name }).then(res => {
-    if (!res.success) { item.status = oldStatus; updateTabUI(); renderDailyDashboard(); renderDailyItems(); }
-  }).catch(err => { item.status = oldStatus; updateTabUI(); renderDailyDashboard(); renderDailyItems(); });
+    if (!res.success) { item.status = oldStatus; updateTabUI(); renderDailyItems(); }
+  }).catch(err => { item.status = oldStatus; updateTabUI(); renderDailyItems(); });
 }
 
 window.resolveEditQtyModal = window.resolveEditQtyModal || null;
