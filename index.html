@@ -201,83 +201,88 @@
 
 <div id="view-daily-app" class="container-fluid view-section">
   <div class="card card-academic p-2 shadow-sm mb-2 bg-white flex-shrink-0">
-    <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="d-flex justify-content-between align-items-center mb-1">
       <h6 class="fw-bold text-academic mb-0 d-flex align-items-center gap-2">
         <span id="daily-app-title"><i class="bi bi-calendar-check"></i> 每日盤點</span>
       </h6>
       <div class="d-flex gap-1 align-items-center">
-        <input type="date" id="header-date-select" name="header_date_select" class="form-control form-control-sm py-2 w-auto fw-bold shadow-sm text-academic border-secondary" onchange="changeDailyDate()">
-        <button type="button" class="btn btn-academic btn-sm shadow-sm py-2 px-3 fw-bold" onclick="changeDailyDate()"><i class="bi bi-arrow-clockwise"></i></button>
+        <input type="date" id="header-date-select" name="header_date_select" class="form-control form-control-sm py-1 w-auto fw-bold shadow-sm text-academic border-secondary" onchange="changeDailyDate()">
+        <button type="button" class="btn btn-academic btn-sm shadow-sm py-1 px-2 fw-bold" onclick="changeDailyDate()"><i class="bi bi-arrow-clockwise"></i></button>
+        <button type="button" id="btn-toggle-daily-header" class="btn btn-outline-secondary btn-sm shadow-sm py-1 px-2 fw-bold" onclick="toggleDailyHeaderCollapse()" title="收合/展開上半部">
+          <i class="bi bi-chevron-up"></i> 收合
+        </button>
       </div>
     </div>
 
-    <ul class="nav nav-pills nav-fill gap-2 mb-2" id="daily-main-tabs">
-      <li class="nav-item">
-        <button type="button" class="nav-link active fw-bold border border-secondary shadow-sm bg-academic text-white py-2" id="btn-daily-tab-dashboard">
-          <i class="bi bi-kanban"></i> 進度看板
-        </button>
-      </li>
-      <li class="nav-item">
-        <button type="button" class="nav-link fw-bold border border-secondary shadow-sm text-academic bg-white py-2" id="btn-daily-tab-history" onclick="initHistoryMode()">
-          <i class="bi bi-journal-text"></i> 對帳與明細
-        </button>
-      </li>
-    </ul>
-
-    <!-- 盤點進度統一小卡 -->
-    <div id="daily-summary-card" class="mb-2"></div>
-
-    <!-- 個人化盤點表與排序工具列 -->
-    <div id="daily-custom-plan-bar" class="border rounded bg-light p-2 mb-2">
-      <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
-        <div class="d-flex flex-wrap gap-2 align-items-center">
-          <span class="small fw-bold text-dark"><i class="bi bi-collection"></i> 盤點表檢視：</span>
-          <select id="daily-plan-select" class="form-select form-select-sm border-secondary fw-bold w-auto" onchange="onDailyPlanChange(this.value)"></select>
-          <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="createDailyCustomPlan()">+ 新增個人表</button>
-          <button type="button" id="btn-rename-daily-plan" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="renameDailyCustomPlan()">改名</button>
-          <button type="button" id="btn-delete-daily-plan" class="btn btn-sm btn-outline-danger fw-bold d-none" onclick="deleteDailyCustomPlan()">刪除表</button>
-        </div>
-        <div class="d-flex flex-wrap gap-1 align-items-center">
-          <button type="button" id="btn-toggle-daily-hidden" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="toggleShowHiddenDailyItems()">
-            <i class="bi bi-eye"></i> 顯示已隱藏 (<span id="daily-hidden-count">0</span>)
+    <div id="daily-header-collapsible">
+      <ul class="nav nav-pills nav-fill gap-2 mb-2 mt-2" id="daily-main-tabs">
+        <li class="nav-item">
+          <button type="button" class="nav-link active fw-bold border border-secondary shadow-sm bg-academic text-white py-2" id="btn-daily-tab-dashboard">
+            <i class="bi bi-kanban"></i> 進度看板
           </button>
-          <button type="button" id="btn-toggle-daily-sort" class="btn btn-sm btn-outline-dark fw-bold" onclick="toggleDailySortMode()">
-            <i class="bi bi-arrow-down-up"></i> 調整順序
+        </li>
+        <li class="nav-item">
+          <button type="button" class="nav-link fw-bold border border-secondary shadow-sm text-academic bg-white py-2" id="btn-daily-tab-history" onclick="initHistoryMode()">
+            <i class="bi bi-journal-text"></i> 對帳與明細
           </button>
-          <button type="button" id="btn-save-daily-sort" class="btn btn-sm btn-success fw-bold d-none" onclick="saveDailyOrderToDb()">
-            <i class="bi bi-check2-circle"></i> 儲存順序
-          </button>
-        </div>
-      </div>
+        </li>
+      </ul>
 
-      <!-- 個人化盤點表勾選與批次移入列 -->
-      <div id="daily-plan-batch-bar" class="mt-2 pt-2 border-top d-none">
+      <!-- 個人化盤點表與排序工具列 -->
+      <div id="daily-custom-plan-bar" class="border rounded bg-light p-2 mb-2">
         <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
           <div class="d-flex flex-wrap gap-2 align-items-center">
-            <span class="badge bg-primary" id="daily-checked-count">已勾選 0 筆</span>
-            <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(true)">全選目前顯示</button>
-            <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(false)">取消全選</button>
+            <span class="small fw-bold text-dark"><i class="bi bi-collection"></i> 盤點表：</span>
+            <select id="daily-plan-select" class="form-select form-select-sm border-secondary fw-bold w-auto" onchange="onDailyPlanChange(this.value)"></select>
+            <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="createDailyCustomPlan()">+ 新增個人表</button>
+            <button type="button" id="btn-toggle-daily-plan-public" class="btn btn-sm btn-outline-info text-dark fw-bold d-none" onclick="toggleDailyPlanPublic()">
+              <i class="bi bi-lock"></i> 不公開
+            </button>
+            <button type="button" id="btn-rename-daily-plan" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="renameDailyCustomPlan()">改名</button>
+            <button type="button" id="btn-delete-daily-plan" class="btn btn-sm btn-outline-danger fw-bold d-none" onclick="deleteDailyCustomPlan()">刪除表</button>
           </div>
           <div class="d-flex flex-wrap gap-1 align-items-center">
-            <select id="daily-target-plan-select" class="form-select form-select-sm border-primary fw-bold w-auto"></select>
-            <button type="button" class="btn btn-sm btn-primary fw-bold py-0" onclick="batchMoveDailyItemsToPlan()">批次移入所選表</button>
-            <button type="button" id="btn-batch-remove-plan" class="btn btn-sm btn-outline-danger fw-bold py-0 d-none" onclick="batchRemoveDailyItemsFromPlan()">自本表移除</button>
+            <button type="button" id="btn-toggle-daily-hidden" class="btn btn-sm btn-outline-secondary fw-bold d-none" onclick="toggleShowHiddenDailyItems()">
+              <i class="bi bi-eye"></i> 顯示已隱藏 (<span id="daily-hidden-count">0</span>)
+            </button>
+            <button type="button" id="btn-toggle-daily-sort" class="btn btn-sm btn-outline-dark fw-bold" onclick="toggleDailySortMode()">
+              <i class="bi bi-arrow-down-up"></i> 調整順序
+            </button>
+            <button type="button" id="btn-save-daily-sort" class="btn btn-sm btn-success fw-bold d-none" onclick="saveDailyOrderToDb()">
+              <i class="bi bi-check2-circle"></i> 儲存順序
+            </button>
+          </div>
+        </div>
+
+        <!-- 個人化盤點表勾選與批次移入列 -->
+        <div id="daily-plan-batch-bar" class="mt-2 pt-2 border-top d-none">
+          <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+              <span class="badge bg-primary" id="daily-checked-count">已勾選 0 筆</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(true)">全選目前顯示</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="toggleSelectAllDailyItems(false)">取消全選</button>
+            </div>
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+              <select id="daily-target-plan-select" class="form-select form-select-sm border-primary fw-bold w-auto"></select>
+              <button type="button" class="btn btn-sm btn-primary fw-bold py-0" onclick="batchMoveDailyItemsToPlan()">批次移入所選表</button>
+              <button type="button" id="btn-batch-remove-plan" class="btn btn-sm btn-outline-danger fw-bold py-0 d-none" onclick="batchRemoveDailyItemsFromPlan()">自本表移除</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- SAP 異動提示區 -->
-    <div id="daily-sap-diff-banner" class="d-none mb-2"></div>
+      <!-- SAP 異動提示區 -->
+      <div id="daily-sap-diff-banner" class="d-none mb-2"></div>
 
-    <!-- 未盤 / 已盤 分頁籤 + 搜尋框 -->
-    <ul class="nav nav-pills nav-fill gap-2 mb-2" id="daily-tabs">
-      <li class="nav-item"><button type="button" class="nav-link active fw-bold border bg-academic shadow-sm text-white py-2" id="btn-tab-uncounted" onclick="switchDailyTab('未盤')">未盤點 (<span id="count-uncounted">0</span>)</button></li>
-      <li class="nav-item"><button type="button" class="nav-link fw-bold border text-success shadow-sm bg-white py-2" id="btn-tab-counted" onclick="switchDailyTab('已盤')">已盤點 (<span id="count-counted">0</span>)</button></li>
-    </ul>
-    <div class="input-group shadow-sm">
-      <span class="input-group-text bg-white border-secondary"><i class="bi bi-search"></i></span>
-      <input type="text" id="daily-search-input" name="daily_search_input" class="form-control py-2 border-secondary fw-bold" placeholder="輸入藥名、代碼或儲位快速尋找..." onkeyup="renderDailyItems()">
+      <!-- 未盤 / 已盤 分頁籤 + 搜尋框 -->
+      <ul class="nav nav-pills nav-fill gap-2 mb-2" id="daily-tabs">
+        <li class="nav-item"><button type="button" class="nav-link active fw-bold border bg-academic shadow-sm text-white py-2" id="btn-tab-uncounted" onclick="switchDailyTab('未盤')">未盤點 (<span id="count-uncounted">0</span>)</button></li>
+        <li class="nav-item"><button type="button" class="nav-link fw-bold border text-success shadow-sm bg-white py-2" id="btn-tab-counted" onclick="switchDailyTab('已盤')">已盤點 (<span id="count-counted">0</span>)</button></li>
+      </ul>
+      <div class="input-group shadow-sm">
+        <span class="input-group-text bg-white border-secondary"><i class="bi bi-search"></i></span>
+        <input type="text" id="daily-search-input" name="daily_search_input" class="form-control py-2 border-secondary fw-bold" placeholder="輸入藥名、代碼或儲位快速尋找..." onkeyup="renderDailyItems()">
+      </div>
     </div>
   </div>
 
