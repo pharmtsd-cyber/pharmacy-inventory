@@ -587,7 +587,10 @@ export function renderMonthlyDesk() {
 
   applyMonthlyQueueToLocalState();
   const items = Array.isArray(tableData.items) ? tableData.items : [];
-  const uncountedItems = items.filter(i => !i.hasCounted);
+  const uncountedItems = items
+    .filter(i => !i.hasCounted)
+    .sort((a, b) => String(a.locCode || '').localeCompare(String(b.locCode || '')));
+
   const uncountedBadge = document.getElementById('count-desk-uncounted');
   if (uncountedBadge) uncountedBadge.innerText = uncountedItems.length;
 
@@ -610,14 +613,8 @@ export function renderMonthlyDesk() {
     return;
   }
 
-  const uniqueDrugs = [];
-  items.forEach(item => {
-    if (!uniqueDrugs.includes(item.drugCode)) uniqueDrugs.push(item.drugCode);
-  });
-  const getDrugColor = (code) => (uniqueDrugs.indexOf(code) % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd');
-
-  uncountedItems.forEach(item => {
-    const borderColor = getDrugColor(item.drugCode);
+  uncountedItems.forEach((item, index) => {
+    const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
     const encodedName = btoa(encodeURIComponent(item.drugName || ''));
     let hintHtml = '';
     if (item.desc && item.desc !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點說明：${item.desc}</div>`;
