@@ -846,10 +846,11 @@ export function renderDailyItems() {
     const checkboxHtml = `<input type="checkbox" class="form-check-input mt-1 flex-shrink-0" style="width:1.15rem; height:1.15rem; cursor:pointer;" ${isChecked ? 'checked' : ''} onchange="toggleDailyItemCheck('${item.locCode}', this.checked)">`;
     const cardOpacityClass = isItemHidden ? 'opacity-75 bg-light' : '';
 
+    let hintHtml = '';
+    if (item.infoNotice && item.infoNotice !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>每日盤點注意事項：${item.infoNotice}</div>`;
+    if (item.infoMemo && item.infoMemo !== '') hintHtml += `<div class="text-secondary small mb-0" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${item.infoMemo}</div>`;
+
     if (currentDailyTab === '未盤') {
-      let hintHtml = '';
-      if (item.infoNotice && item.infoNotice !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點注意：${item.infoNotice}</div>`;
-      if (item.infoMemo && item.infoMemo !== '') hintHtml += `<div class="text-secondary small mb-1" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${item.infoMemo}</div>`;
       const lastRecordHtml = item.lastQty !== '無'
         ? `<div class="bg-light border rounded p-2 mb-2 d-flex justify-content-between align-items-center shadow-sm"><span class="text-secondary small fw-bold"><i class="bi bi-clock-history"></i> 前次紀錄 (${item.lastTime}):</span><span class="text-academic fw-bold" style="font-size: 1.8rem; line-height: 1;">${item.lastQty}</span></div>`
         : `<div class="bg-light border rounded p-2 mb-2 text-center text-muted small shadow-sm">尚無歷史盤點紀錄</div>`;
@@ -899,6 +900,7 @@ export function renderDailyItems() {
               ${hiddenBadge}
               ${sortControlsHtml}
             </div>
+            ${hintHtml ? `<div class="bg-light rounded p-2 mb-2 border border-secondary border-opacity-25">${hintHtml}</div>` : ''}
             <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top">
               <div class="fs-4 fw-bold text-success">${item.countedQty}</div>
               <div>
@@ -930,6 +932,19 @@ export function renderDailyItems() {
     });
   }
 }
+
+function findDailyItemAfterSync(locCode, drugCode = '') {
+  if (locCode) {
+    const byLoc = dailyItems.find(i => i.locCode === locCode && i.sn);
+    if (byLoc) return byLoc;
+  }
+  if (drugCode) {
+    const byCode = dailyItems.find(i => i.drugCode === drugCode && i.sn);
+    if (byCode) return byCode;
+  }
+  return dailyItems.find(i => i.locCode === locCode) || null;
+}
+
 
 const submittingDailyLocs = new Set();
 
@@ -1001,11 +1016,26 @@ export async function submitDailyOne(loc, dCode, dName, tId) {
 }
 
 export async function editDailyQty(locCode, currentQty) {
-  if (getDailyQueueCount() > 0) {
+  let item = dailyItems.find(i => i.locCode === locCode);
+  const origDrugCode = item?.drugCode || '';
+
+  if (getDailyQueueCount() > 0 || !item || !item.sn) {
     await flushDailyQueue({ showBlockingLoader: true });
-    await new Promise(resolve => setTimeout(resolve, 300));
+    const dateVal = document.getElementById('header-date-select')?.value || '';
+    await new Promise(resolve => {
+      const dStr = dateVal && dateVal.includes('-') ? dateVal.replace(/-/g, '/') : dateVal;
+      fetchBackend('getDailyInventoryByDate', { dateStr: dStr }).then(data => {
+        if (data && Array.isArray(data.items)) {
+          dailyItems = data.items;
+          applyDailyQueueToLocalState();
+          rebuildDailyTables();
+        }
+        resolve();
+      }).catch(() => resolve());
+    });
+    item = findDailyItemAfterSync(locCode, origDrugCode);
   }
-  const item = dailyItems.find(i => i.locCode === locCode);
+
   if (!item || !item.sn) return alert('尚未取得識別碼，請重整後再試');
   const newQty = await new Promise(resolve => {
     window.resolveEditQtyModal = resolve;
@@ -1026,11 +1056,26 @@ export async function editDailyQty(locCode, currentQty) {
 }
 
 export async function toggleDailyStatus(locCode, newStatus) {
-  if (getDailyQueueCount() > 0) {
+  let item = dailyItems.find(i => i.locCode === locCode);
+  const origDrugCode = item?.drugCode || '';
+
+  if (getDailyQueueCount() > 0 || !item || !item.sn) {
     await flushDailyQueue({ showBlockingLoader: true });
-    await new Promise(resolve => setTimeout(resolve, 300));
+    const dateVal = document.getElementById('header-date-select')?.value || '';
+    await new Promise(resolve => {
+      const dStr = dateVal && dateVal.includes('-') ? dateVal.replace(/-/g, '/') : dateVal;
+      fetchBackend('getDailyInventoryByDate', { dateStr: dStr }).then(data => {
+        if (data && Array.isArray(data.items)) {
+          dailyItems = data.items;
+          applyDailyQueueToLocalState();
+          rebuildDailyTables();
+        }
+        resolve();
+      }).catch(() => resolve());
+    });
+    item = findDailyItemAfterSync(locCode, origDrugCode);
   }
-  const item = dailyItems.find(i => i.locCode === locCode);
+
   if (!item || !item.sn) return alert('尚未取得識別碼，請重整後再試');
   if (newStatus === '作廢') {
     const isConfirmed = await new Promise(resolve => {
