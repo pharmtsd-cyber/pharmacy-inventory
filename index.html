@@ -744,7 +744,30 @@
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center">
           <input type="text" id="adj-search-input" name="adj_search_input" class="form-control form-control-sm border-secondary" style="max-width:210px;" placeholder="藥品代碼/名稱搜尋..." oninput="applyAdjFilters()">
-          <select id="adj-filter-symbol" name="adj_filter_symbol" class="form-select form-select-sm border-secondary w-auto" onchange="applyAdjFilters()"><option value="ALL">全部符號</option></select>
+          <div class="position-relative d-inline-block" id="adj-symbol-multiselect-wrap">
+            <button
+              type="button"
+              id="adj-filter-symbol-btn"
+              class="btn btn-sm btn-outline-secondary bg-white text-dark fw-bold dropdown-toggle text-nowrap"
+              onclick="toggleAdjSymbolDropdown(event)"
+            >
+              符號：全部符號
+            </button>
+            <div
+              id="adj-filter-symbol-menu"
+              class="card shadow position-absolute start-0 mt-1 p-2 d-none"
+              style="min-width: 210px; max-height: 280px; overflow-y: auto; z-index: 1050;"
+              onclick="event.stopPropagation()"
+            >
+              <div class="d-flex justify-content-between align-items-center border-bottom pb-1 mb-2">
+                <span class="small fw-bold text-secondary">複選標記符號</span>
+                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none fw-bold" onclick="clearAdjSymbolSelection()">
+                  清除重選
+                </button>
+              </div>
+              <div id="adj-filter-symbol-options" class="d-flex flex-column gap-1"></div>
+            </div>
+          </div>
           <select id="adj-filter-prev" name="adj_filter_prev" class="form-select form-select-sm border-secondary w-auto" onchange="applyAdjFilters()">
             <option value="ALL">前日: 全部</option><option value="HAS_VALUE">前日: 其一不為0</option><option value="EMPTY">前日: 都為0</option>
           </select>
