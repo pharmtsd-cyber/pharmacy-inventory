@@ -464,19 +464,6 @@ export function submitMonthlyOnline(actionSrc, parsedData = null, writePriceCode
 
 const submittingMonthlyKeys = new Set();
 
-function clearPendingMonthlyRecords() {
-  for (let i = allRecordsData.length - 1; i >= 0; i--) {
-    if (String(allRecordsData[i].sn || '').startsWith('PENDING_')) {
-      allRecordsData.splice(i, 1);
-    }
-  }
-  for (let i = myRecordsData.length - 1; i >= 0; i--) {
-    if (String(myRecordsData[i].sn || '').startsWith('PENDING_')) {
-      myRecordsData.splice(i, 1);
-    }
-  }
-}
-
 export async function submitMonthlyDeskOne(loc, dCode, dName, tId) {
   const lockKey = `desk_${loc}`;
   if (submittingMonthlyKeys.has(lockKey)) return;
@@ -699,6 +686,7 @@ function executeSwitchMonthlyTab(tabId) {
     activeBtn.classList.remove('bg-white', 'text-academic');
     activeBtn.classList.add('active', 'bg-academic', 'text-white');
   }
+  applyMonthlyQueueToLocalState();
   if (tabId === 'tab-records') renderAllRecordLists();
   if (tabId === 'tab-dashboard') renderMonthlyDashboard();
   if (tabId === 'tab-online') {
@@ -819,6 +807,23 @@ export function handleTableSelectChange() {
   renderAllRecordLists(); 
 }
 
+function findLocationHintByRecord(record) {
+  for (const t of monthlyTables || []) {
+    if (!Array.isArray(t.items)) continue;
+    const matched = t.items.find(i =>
+      (record.loc && i.locCode === record.loc) ||
+      (!record.loc && record.code && i.drugCode === record.code)
+    );
+    if (matched) {
+      return {
+        desc: matched.desc || '',
+        remark: matched.remark || ''
+      };
+    }
+  }
+  return { desc: '', remark: '' };
+}
+
 export function renderAllRecordLists() { 
   let stockRecords = myRecordsData.filter(r => r.type === '盤點庫存');
   let stockAllRecords = allRecordsData.filter(r => r.type === '盤點庫存');
@@ -836,7 +841,7 @@ export function renderAllRecordLists() {
   let deskRecords = allRecordsData.filter(r => r.type === '盤點調劑台' && r.tableId === tId); 
   if (activeRecordFilters['desk']) deskRecords = deskRecords.filter(r => r.code === activeRecordFilters['desk']); 
   const deskCount = document.getElementById('count-desk-counted'); if (deskCount) deskCount.innerText = deskRecords.length; 
-  const deskArea = document.getElementById('desk-records-area'); if (deskArea) deskArea.innerHTML = generateRecordCards(deskRecords, '本區本月尚無盤點紀錄', true); 
+  const deskArea = document.getElementById('desk-records-area'); if (deskArea) deskArea.innerHTML = generateRecordCards(deskRecords, '本區本月尚無盤點紀錄', true, true); 
 
   let onlineRecords = myRecordsData.filter(r => r.type === '線上調劑');
   let onlineAllRecords = allRecordsData.filter(r => r.type === '線上調劑');
@@ -875,7 +880,7 @@ export function renderAllRecordLists() {
   const globalArea = document.getElementById('all-records-area'); if (globalArea) globalArea.innerHTML = generateRecordCards(allGlobalRecords, '查無符合條件的紀錄', true); 
 }
 
-export function generateRecordCards(recordsArray, emptyMsg, allowEdit) { 
+export function generateRecordCards(recordsArray, emptyMsg, allowEdit, showLocHints = false) { 
   if (recordsArray.length === 0) return `<div class="text-center p-3 text-muted fw-bold">${emptyMsg}</div>`; 
   let html = ''; 
   recordsArray.forEach(record => { 
@@ -892,9 +897,22 @@ export function generateRecordCards(recordsArray, emptyMsg, allowEdit) {
     const locInfo = record.loc ? ` | 儲位: ${record.loc}` : ''; 
     const userInfo = record.userName ? `<span class="badge bg-light text-dark border ms-1"><i class="bi bi-person-fill"></i> 建立: ${record.userName}</span>` : '';
     const updateInfo = (record.updateUser && record.updateTime) ? `<span class="badge bg-warning text-dark border ms-1"><i class="bi bi-pencil-square"></i> 修改: ${record.updateUser} (${record.updateTime})</span>` : '';
+
+    let hintBoxHtml = '';
+    if (showLocHints) {
+      const hints = findLocationHintByRecord(record);
+      const descText = hints.desc || '無';
+      const remarkText = hints.remark || '無';
+      hintBoxHtml = `
+        <div class="bg-light rounded p-2 mt-2 border border-light-subtle small">
+          <div class="text-danger fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點說明：${descText}</div>
+          <div class="text-secondary" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${remarkText}</div>
+        </div>`;
+    }
+
     const actionHtml = isVoid ? `<button class="btn btn-sm btn-outline-success py-0" onclick="toggleMonthlyRecordStatus('${record.sn}', '成立')">還原</button>` : `<button class="btn btn-sm btn-outline-primary py-0 me-1" onclick="editRecord('${record.sn}')">修改</button><button class="btn btn-sm btn-outline-danger py-0" onclick="toggleMonthlyRecordStatus('${record.sn}', '作廢')">作廢</button>`;
     const editButtons = allowEdit ? `<div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top"><div class="fs-5 fw-bold ${isVoid ? 'text-muted text-decoration-line-through' : colorClass}">${qtyStr}</div><div>${actionHtml}</div></div>` : `<div class="fs-5 fw-bold ${isVoid ? 'text-muted text-decoration-line-through' : colorClass} mt-1 pt-1 border-top">${qtyStr}</div>`; 
-    html += `<div class="card mb-2 shadow-sm border-0 border-start border-4 ${borderClass}" style="${cardStyle}"><div class="card-body p-2"><div class="d-flex justify-content-between mb-1"><div class="fw-bold text-dark text-truncate" style="max-width: 70%;">${record.name}</div><div class="small text-muted" style="font-size:0.75rem;">${record.time}</div></div><div class="small text-secondary mt-1" style="font-size:0.8rem;"><span class="badge bg-secondary">${record.type}</span>${badgeHtml}<span class="ms-1">代碼: ${record.code}${locInfo}</span><div class="mt-1">${userInfo}${updateInfo}</div></div>${editButtons}</div></div>`; 
+    html += `<div class="card mb-2 shadow-sm border-0 border-start border-4 ${borderClass}" style="${cardStyle}"><div class="card-body p-2"><div class="d-flex justify-content-between mb-1"><div class="fw-bold text-dark text-truncate" style="max-width: 70%;">${record.name}</div><div class="small text-muted" style="font-size:0.75rem;">${record.time}</div></div><div class="small text-secondary mt-1" style="font-size:0.8rem;"><span class="badge bg-secondary">${record.type}</span>${badgeHtml}<span class="ms-1">代碼: ${record.code}${locInfo}</span><div class="mt-1">${userInfo}${updateInfo}</div></div>${hintBoxHtml}${editButtons}</div></div>`; 
   }); 
   return html; 
 }
@@ -919,66 +937,97 @@ export function applyRecordFilter(tabKey, code, name) { activeRecordFilters[tabK
 export function clearRecordFilter(tabKey) { activeRecordFilters[tabKey] = null; document.getElementById(`filter-input-${tabKey}`).value = ''; document.getElementById(`filter-dropdown-${tabKey}`).style.display = 'none'; renderAllRecordLists(); }
 document.addEventListener('click', function(e) { if (!e.target.closest('.position-relative')) { document.querySelectorAll('.search-dropdown').forEach(d => d.style.display = 'none'); } const barcodeArea = document.getElementById('area-barcode'); if (barcodeArea && !barcodeArea.classList.contains('d-none')) { if (e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') { const bcInput = document.getElementById('online-barcode'); if (bcInput) setTimeout(() => bcInput.focus(), 10); } } });
 
+function resolveActualRecordAfterSync(pendingSn, targetLoc = '', targetCode = '', targetType = '') {
+  if (!String(pendingSn).startsWith('PENDING_')) {
+    return allRecordsData.find(r => r.sn === pendingSn) || null;
+  }
+  if (targetLoc) {
+    const byLoc = allRecordsData.find(r =>
+      r.loc === targetLoc && (!targetType || r.type === targetType)
+    );
+    if (byLoc) return byLoc;
+  }
+  if (targetCode) {
+    const byCode = allRecordsData.find(r =>
+      r.code === targetCode && (!targetType || r.type === targetType)
+    );
+    if (byCode) return byCode;
+  }
+  return null;
+}
+
 export async function editRecord(sn) {
+  let targetRecord = allRecordsData.find(r => r.sn === sn);
+  const origLoc = targetRecord?.loc || '';
+  const origCode = targetRecord?.code || '';
+  const origType = targetRecord?.type || '';
+
   if (String(sn).startsWith('PENDING_')) {
     await flushMonthlyQueue({ showBlockingLoader: true });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    sn = allRecordsData.find(r => r.sn !== sn && r.type === '盤點調劑台')?.sn || sn;
+    await new Promise(resolve => loadUserRecords(resolve));
+    targetRecord = resolveActualRecordAfterSync(sn, origLoc, origCode, origType);
   }
-  const record = allRecordsData.find(r => r.sn === sn);
-  if (!record) return;
+  if (!targetRecord) return alert('找不到該筆紀錄，請重新整理後再試');
+
+  const activeSn = targetRecord.sn;
   const newQty = await new Promise(resolve => {
     window.resolveEditQtyModal = resolve;
-    document.getElementById('edit-qty-drug-name').innerText = record.name;
-    document.getElementById('edit-qty-old').innerText = record.handQty;
+    document.getElementById('edit-qty-drug-name').innerText = targetRecord.name;
+    document.getElementById('edit-qty-old').innerText = targetRecord.handQty;
     const input = document.getElementById('edit-qty-input');
-    input.value = record.handQty;
+    input.value = targetRecord.handQty;
     new window.bootstrap.Modal(document.getElementById('editQtyModal')).show();
     document.getElementById('editQtyModal').addEventListener('shown.bs.modal', () => { input.focus(); input.select(); }, { once: true });
   });
   if (newQty === null || newQty === "") return;
   
-  record.handQty = newQty;
-  record.updateUser = session.name;
-  record.updateTime = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  record.updateTStamp = new Date().getTime();
-  const myRec = myRecordsData.find(r => r.sn === sn);
-  if (myRec) { myRec.handQty = newQty; myRec.updateUser = session.name; myRec.updateTime = record.updateTime; myRec.updateTStamp = record.updateTStamp; }
-  else { myRecordsData.unshift(record); }
+  targetRecord.handQty = newQty;
+  targetRecord.updateUser = session.name;
+  targetRecord.updateTime = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  targetRecord.updateTStamp = new Date().getTime();
+  const myRec = myRecordsData.find(r => r.sn === activeSn);
+  if (myRec) { myRec.handQty = newQty; myRec.updateUser = session.name; myRec.updateTime = targetRecord.updateTime; myRec.updateTStamp = targetRecord.updateTStamp; }
+  else { myRecordsData.unshift(targetRecord); }
   renderAllRecordLists();
-  monthlyTables.forEach(t => t.items.forEach(i => { if (i.drugCode === record.code && i.locCode === record.loc) i.countedQty = newQty; }));
+  monthlyTables.forEach(t => t.items.forEach(i => { if (i.drugCode === targetRecord.code && i.locCode === targetRecord.loc) i.countedQty = newQty; }));
   renderMonthlyDesk();
-  fetchBackend('updateMonthlyRecord', { sn: sn, newQty: newQty, dispType: record.dispType, userId: session.id, userName: session.name }).then(res => { refreshDashboardDataSilently(); }).catch(err => {});
+  fetchBackend('updateMonthlyRecord', { sn: activeSn, newQty: newQty, dispType: targetRecord.dispType, userId: session.id, userName: session.name }).then(res => { refreshDashboardDataSilently(); }).catch(err => {});
 }
 
 export async function toggleMonthlyRecordStatus(sn, newStatus) {
+  let targetRecord = allRecordsData.find(r => r.sn === sn);
+  const origLoc = targetRecord?.loc || '';
+  const origCode = targetRecord?.code || '';
+  const origType = targetRecord?.type || '';
+
   if (String(sn).startsWith('PENDING_')) {
     await flushMonthlyQueue({ showBlockingLoader: true });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    sn = allRecordsData.find(r => r.sn !== sn && r.type === '盤點調劑台')?.sn || sn;
+    await new Promise(resolve => loadUserRecords(resolve));
+    targetRecord = resolveActualRecordAfterSync(sn, origLoc, origCode, origType);
   }
-  const record = allRecordsData.find(r => r.sn === sn);
-  if (!record) return;
+  if (!targetRecord) return alert('找不到該筆紀錄，請重新整理後再試');
+
+  const activeSn = targetRecord.sn;
   if (newStatus === '作廢') {
     const isConfirmed = await new Promise(resolve => {
       window.resolveVoidModal = resolve;
-      document.getElementById('void-drug-name').innerText = record.name;
-      document.getElementById('void-drug-info').innerText = record.handQty;
+      document.getElementById('void-drug-name').innerText = targetRecord.name;
+      document.getElementById('void-drug-info').innerText = targetRecord.handQty;
       new window.bootstrap.Modal(document.getElementById('voidConfirmModal')).show();
     });
     if (!isConfirmed) return;
   }
-  record.status = newStatus;
-  record.updateUser = session.name;
-  record.updateTime = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  record.updateTStamp = new Date().getTime(); 
-  const myRec = myRecordsData.find(r => r.sn === sn);
-  if (myRec) { myRec.status = newStatus; myRec.updateUser = session.name; myRec.updateTime = record.updateTime; myRec.updateTStamp = record.updateTStamp; }
-  else { myRecordsData.unshift(record); }
+  targetRecord.status = newStatus;
+  targetRecord.updateUser = session.name;
+  targetRecord.updateTime = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  targetRecord.updateTStamp = new Date().getTime(); 
+  const myRec = myRecordsData.find(r => r.sn === activeSn);
+  if (myRec) { myRec.status = newStatus; myRec.updateUser = session.name; myRec.updateTime = targetRecord.updateTime; myRec.updateTStamp = targetRecord.updateTStamp; }
+  else { myRecordsData.unshift(targetRecord); }
   renderAllRecordLists();
-  monthlyTables.forEach(t => t.items.forEach(i => { if (i.drugCode === record.code && i.locCode === record.loc) { i.hasCounted = (newStatus === '成立'); } }));
+  monthlyTables.forEach(t => t.items.forEach(i => { if (i.drugCode === targetRecord.code && i.locCode === targetRecord.loc) { i.hasCounted = (newStatus === '成立'); } }));
   renderMonthlyDesk();
-  fetchBackend('modifyMonthlyRecordStatus', { sn: sn, newStatus: newStatus, userId: session.id, userName: session.name }).then(res => { refreshDashboardDataSilently(); }).catch(err => {});
+  fetchBackend('modifyMonthlyRecordStatus', { sn: activeSn, newStatus: newStatus, userId: session.id, userName: session.name }).then(res => { refreshDashboardDataSilently(); }).catch(err => {});
 }
 
 export function refreshMonthlyData(force = false) {
@@ -1076,7 +1125,11 @@ export function renderMonthlyDashboard() {
   finishedArea.innerHTML = finishedHtml || '<div class="text-center text-muted py-3">尚無完成的藥架</div>';
 }
 
-export function enterTableInventory(tableId, tableName) {
+export async function enterTableInventory(tableId, tableName) {
+  if (getMonthlyQueueCount() > 0) {
+    await flushMonthlyQueue({ showBlockingLoader: true });
+  }
+
   const select = document.getElementById('monthly-table-select');
   if (select) {
     if (select.options.length === 0 && Array.isArray(monthlyTables) && monthlyTables.length > 0) {
@@ -1098,7 +1151,9 @@ export function enterTableInventory(tableId, tableName) {
   const dispenseEl = document.getElementById('tab-dispense');
   if (dispenseEl) dispenseEl.classList.remove('d-none');
 
+  applyMonthlyQueueToLocalState();
   executeSwitchDeskSubTab('input');
+  renderAllRecordLists();
   window.scrollTo(0, 0);
 }
 
