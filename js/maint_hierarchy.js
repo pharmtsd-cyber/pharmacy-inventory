@@ -455,3 +455,9 @@ export async function deleteHierarchyTable(tableId) {
   await loadHierarchyMaintenance(true);
   showToast('已刪除盤點表');
 }
+
+export function clearHierSearchFilter() {
+  const input = document.getElementById('hier-loc-search');
+  if (input) input.value = '';
+  renderHierarchyLocations();
+}
