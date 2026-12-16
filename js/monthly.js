@@ -936,13 +936,18 @@ export function generateRecordCards(recordsArray, emptyMsg, allowEdit, showLocHi
     let hintBoxHtml = '';
     if (showLocHints) {
       const hints = findLocationHintByRecord(record);
-      const descText = hints.desc || '無';
-      const remarkText = hints.remark || '無';
-      hintBoxHtml = `
-        <div class="bg-light rounded p-2 mt-2 border border-light-subtle small">
-          <div class="text-danger fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點說明：${descText}</div>
-          <div class="text-secondary" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${remarkText}</div>
-        </div>`;
+      const descText = String(hints.desc || '').trim();
+      const remarkText = String(hints.remark || '').trim();
+      let linesHtml = '';
+      if (descText) {
+        linesHtml += `<div class="text-danger fw-bold ${remarkText ? 'mb-1' : 'mb-0'}"><i class="bi bi-exclamation-triangle-fill me-1"></i>盤點說明：${descText}</div>`;
+      }
+      if (remarkText) {
+        linesHtml += `<div class="text-secondary mb-0" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${remarkText}</div>`;
+      }
+      if (linesHtml) {
+        hintBoxHtml = `<div class="bg-light rounded p-2 mt-2 border border-light-subtle small">${linesHtml}</div>`;
+      }
     }
 
     const actionHtml = isVoid ? `<button class="btn btn-sm btn-outline-success py-0" onclick="toggleMonthlyRecordStatus('${record.sn}', '成立')">還原</button>` : `<button class="btn btn-sm btn-outline-primary py-0 me-1" onclick="editRecord('${record.sn}')">修改</button><button class="btn btn-sm btn-outline-danger py-0" onclick="toggleMonthlyRecordStatus('${record.sn}', '作廢')">作廢</button>`;
