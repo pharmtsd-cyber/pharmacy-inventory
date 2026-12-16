@@ -22,6 +22,7 @@ let adjMarkerData = { masterList: [], trackedItems: [], availableSymbols: [] };
 let activeAdjUnitCode = null;
 let pendingAdjUnitTarget = null;
 let adjAuditLogs = [];
+let adjSelectedSymbols = new Set();
 
 function recordAdjAudit(actionType, summary) {
   const now = new Date();
@@ -277,6 +278,93 @@ export function toggleCustomNumRangeInputs() {
   if (valWrap) valWrap.classList.toggle('d-none', op === 'NONE');
 }
 
+function syncAdjSymbolButtonLabel() {
+  const btn = document.getElementById('adj-filter-symbol-btn');
+  if (!btn) return;
+  if (!adjSelectedSymbols.size) {
+    btn.innerText = '符號：全部符號';
+    btn.classList.remove('btn-primary', 'text-white');
+    btn.classList.add('btn-outline-secondary', 'bg-white', 'text-dark');
+  } else {
+    const list = Array.from(adjSelectedSymbols);
+    btn.innerText = list.length <= 2 ? `符號：${list.join('、')}` : `符號：已選 ${list.length} 項`;
+    btn.classList.remove('btn-outline-secondary', 'bg-white', 'text-dark');
+    btn.classList.add('btn-primary', 'text-white');
+  }
+}
+
+function renderAdjSymbolOptions(symbols = []) {
+  const optContainer = document.getElementById('adj-filter-symbol-options');
+  const availableSet = new Set((symbols || []).map(s => String(s || '').trim()).filter(Boolean));
+  adjSelectedSymbols = new Set(Array.from(adjSelectedSymbols).filter(s => availableSet.has(s)));
+
+  if (!optContainer) {
+    syncAdjSymbolButtonLabel();
+    return;
+  }
+
+  const sortedSyms = Array.from(availableSet).sort();
+  if (!sortedSyms.length) {
+    optContainer.innerHTML = '<div class="small text-muted py-1">目前無可用標記符號</div>';
+    syncAdjSymbolButtonLabel();
+    return;
+  }
+
+  optContainer.innerHTML = sortedSyms.map((sym, idx) => {
+    const safeVal = sym.replace(/"/g, '&quot;');
+    const checked = adjSelectedSymbols.has(sym) ? 'checked' : '';
+    const id = `adj-sym-chk-${idx}`;
+    return `
+      <label class="form-check d-flex align-items-center gap-2 mb-0 py-1 px-1 rounded" style="cursor:pointer;" for="${id}">
+        <input
+          type="checkbox"
+          class="form-check-input mt-0"
+          id="${id}"
+          value="${safeVal}"
+          ${checked}
+          onchange="onAdjSymbolCheckboxChange(this.value, this.checked)"
+        >
+        <span class="badge bg-warning text-dark">${sym}</span>
+      </label>
+    `;
+  }).join('');
+
+  syncAdjSymbolButtonLabel();
+}
+
+export function toggleAdjSymbolDropdown(event) {
+  if (event) event.stopPropagation();
+  const menu = document.getElementById('adj-filter-symbol-menu');
+  if (!menu) return;
+  menu.classList.toggle('d-none');
+}
+
+export function onAdjSymbolCheckboxChange(symbol, checked) {
+  const sym = String(symbol || '').trim();
+  if (!sym) return;
+  if (checked) adjSelectedSymbols.add(sym);
+  else adjSelectedSymbols.delete(sym);
+  syncAdjSymbolButtonLabel();
+  applyAdjFilters();
+}
+
+export function clearAdjSymbolSelection() {
+  adjSelectedSymbols.clear();
+  document.querySelectorAll('#adj-filter-symbol-options input[type="checkbox"]').forEach(chk => {
+    chk.checked = false;
+  });
+  syncAdjSymbolButtonLabel();
+  applyAdjFilters();
+}
+
+document.addEventListener('click', (e) => {
+  const wrap = document.getElementById('adj-symbol-multiselect-wrap');
+  const menu = document.getElementById('adj-filter-symbol-menu');
+  if (wrap && menu && !wrap.contains(e.target)) {
+    menu.classList.add('d-none');
+  }
+});
+
 function applyAdjStageGroupVisibility(stage) {
   const tbl = document.getElementById('adj-data-table');
   const fltPrev = document.getElementById('adj-filter-prev');
@@ -318,13 +406,7 @@ export function loadAdjInventoryData(silent = false) {
       infoEl.innerHTML = `<i class="bi bi-calendar-check"></i> ${targetMonth} 自動對應：前日SAP/APP 基準日 <span class="badge bg-info text-dark">${d1}</span> ｜ 當日SAP/APP 基準日 <span class="badge bg-primary">${f1}</span> ${stageTag}`;
     }
 
-    const symSel = document.getElementById('adj-filter-symbol');
-    if (symSel) {
-      const prev = symSel.value;
-      symSel.innerHTML = '<option value="ALL">全部符號</option>';
-      (res.state?.availableSymbols || []).forEach(s => symSel.insertAdjacentHTML('beforeend', `<option value="${s}">${s}</option>`));
-      if (Array.from(symSel.options).some(o => o.value === prev)) symSel.value = prev;
-    }
+    renderAdjSymbolOptions(res.state?.availableSymbols || []);
     if (!silent) setAdjSaveStatus('載入完成，尚未修改', 'green');
     applyAdjFilters();
   }).catch(err => { if (!silent) toggleLoader(false); alert('載入失敗：' + err.message); });
@@ -369,7 +451,6 @@ function getAdjNumericFieldValue(row, fieldKey) {
 export function applyAdjFilters() {
   let rows = [...(adjInitData.rows || [])];
   const kw = (document.getElementById('adj-search-input')?.value || '').toLowerCase().trim();
-  const sym = document.getElementById('adj-filter-symbol')?.value || 'ALL';
   const fltPrev = document.getElementById('adj-filter-prev')?.value || 'ALL';
   const fltCurr = document.getElementById('adj-filter-curr')?.value || 'HAS_VALUE';
 
@@ -379,7 +460,12 @@ export function applyAdjFilters() {
   const customMax = parseFloat(document.getElementById('adj-custom-max')?.value);
 
   if (kw) rows = rows.filter(r => kw.split(/\s+/).every(t => (`${r.rowData[0]} ${r.rowData[1]}`).toLowerCase().includes(t)));
-  if (sym !== 'ALL') rows = rows.filter(r => String(r.rowData[2] || '').split(/[,，]/).map(s => s.trim()).includes(sym));
+  if (adjSelectedSymbols.size > 0) {
+    rows = rows.filter(r => {
+      const rowSyms = String(r.rowData[2] || '').split(/[,，]/).map(s => s.trim()).filter(Boolean);
+      return rowSyms.some(s => adjSelectedSymbols.has(s));
+    });
+  }
   if (fltPrev !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[3]) !== 0 || Number(r.rowData[4]) !== 0 || Number(r.rowData[6]) !== 0); return fltPrev === 'HAS_VALUE' ? hv : !hv; });
   if (fltCurr !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[9]) !== 0 || Number(r.rowData[10]) !== 0); return fltCurr === 'HAS_VALUE' ? hv : !hv; });
 
