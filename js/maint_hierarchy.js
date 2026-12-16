@@ -1048,7 +1048,6 @@ export function selectLocSegment(segNo) {
   renderLocationsColumn();
 }
 
-// 單筆即時存檔：複製儲位至未分配池
 export async function duplicateLocItem(locCode) {
   const orig = hierLocations.find(l => l.loc_code === locCode);
   if (!orig) return;
@@ -1056,6 +1055,7 @@ export async function duplicateLocItem(locCode) {
   const picked = findNextAvailableLocCode(orig.table_id, 0, usedLocSet, 1);
 
   const newLoc = {
+    loc_uid: '', // 留空由後端產生全新永久鍵值
     loc_code: picked.locCode,
     unit_code: unitPrefix,
     table_id: orig.table_id,
@@ -1079,6 +1079,7 @@ export async function duplicateLocItem(locCode) {
     });
     toggleLoader(false);
     if (!res || !res.success) return alert('複製失敗：' + (res?.message || '未知錯誤'));
+    newLoc.loc_uid = res.loc_uid || '';
     hierLocations.push(newLoc);
     renderAreasColumn();
     showToast(`已複製儲位至未分配池 (${picked.locCode})`);
@@ -1775,6 +1776,7 @@ export async function submitLocEdit() {
   }
 
   const locPayload = {
+    loc_uid: existing ? (existing.loc_uid || '') : '',
     loc_code: newLocCode,
     unit_code: unitPrefix,
     table_id: targetTableId,
@@ -1800,6 +1802,7 @@ export async function submitLocEdit() {
     toggleLoader(false);
     if (!res || !res.success) return alert('儲存儲位失敗：' + (res?.message || '未知錯誤'));
 
+    locPayload.loc_uid = res.loc_uid || locPayload.loc_uid;
     if (autoSegPayload) hierSegments.push(autoSegPayload);
     if (existing) Object.assign(existing, locPayload);
     else hierLocations.push(locPayload);
@@ -1815,9 +1818,14 @@ export async function submitLocEdit() {
 
 export async function deleteLocItem(locCode) {
   if (!confirm(`確定要刪除儲位「${locCode}」嗎？`)) return;
+  const target = hierLocations.find(l => l.loc_code === locCode);
   toggleLoader(true, `正在刪除儲位 ${locCode}...`);
   try {
-    const res = await fetchBackend('deleteLocationRecord', { unitCode: unitPrefix, locCode });
+    const res = await fetchBackend('deleteLocationRecord', {
+      unitCode: unitPrefix,
+      locCode,
+      locUid: target?.loc_uid || ''
+    });
     toggleLoader(false);
     if (!res || !res.success) return alert('刪除儲位失敗：' + (res?.message || '未知錯誤'));
 
