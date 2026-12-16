@@ -824,24 +824,32 @@ function findLocationHintByRecord(record) {
   return { desc: '', remark: '' };
 }
 
-export function renderAllRecordLists() { 
+export function renderAllRecordLists() {
+  const isActiveRecord = (r) => (r.status || '成立') !== '作廢';
+
   let stockRecords = myRecordsData.filter(r => r.type === '盤點庫存');
   let stockAllRecords = allRecordsData.filter(r => r.type === '盤點庫存');
   if (activeRecordFilters['stock']) {
     stockRecords = stockRecords.filter(r => r.code === activeRecordFilters['stock']);
     stockAllRecords = stockAllRecords.filter(r => r.code === activeRecordFilters['stock']);
   }
-  const stockCount = document.getElementById('count-stock-counted'); if (stockCount) stockCount.innerText = stockRecords.length;
-  const stockAllCount = document.getElementById('count-stock-all'); if (stockAllCount) stockAllCount.innerText = stockAllRecords.length;
-  const stockArea = document.getElementById('stock-records-area'); if (stockArea) stockArea.innerHTML = generateRecordCards(stockRecords, '本月尚未輸入庫存盤點', true);
-  const stockAllArea = document.getElementById('stock-all-records-area'); if (stockAllArea) stockAllArea.innerHTML = generateRecordCards(stockAllRecords, '本月尚無任何人輸入庫存', false); 
+  const stockCount = document.getElementById('count-stock-counted');
+  if (stockCount) stockCount.innerText = stockRecords.filter(isActiveRecord).length;
+  const stockAllCount = document.getElementById('count-stock-all');
+  if (stockAllCount) stockAllCount.innerText = stockAllRecords.filter(isActiveRecord).length;
+  const stockArea = document.getElementById('stock-records-area');
+  if (stockArea) stockArea.innerHTML = generateRecordCards(stockRecords, '本月尚未輸入庫存盤點', true);
+  const stockAllArea = document.getElementById('stock-all-records-area');
+  if (stockAllArea) stockAllArea.innerHTML = generateRecordCards(stockAllRecords, '本月尚無任何人輸入庫存', false);
 
   const tIdSelect = document.getElementById('monthly-table-select');
-  const tId = tIdSelect ? tIdSelect.value : ''; 
-  let deskRecords = allRecordsData.filter(r => r.type === '盤點調劑台' && r.tableId === tId); 
-  if (activeRecordFilters['desk']) deskRecords = deskRecords.filter(r => r.code === activeRecordFilters['desk']); 
-  const deskCount = document.getElementById('count-desk-counted'); if (deskCount) deskCount.innerText = deskRecords.length; 
-  const deskArea = document.getElementById('desk-records-area'); if (deskArea) deskArea.innerHTML = generateRecordCards(deskRecords, '本區本月尚無盤點紀錄', true, true); 
+  const tId = tIdSelect ? tIdSelect.value : '';
+  let deskRecords = allRecordsData.filter(r => r.type === '盤點調劑台' && r.tableId === tId);
+  if (activeRecordFilters['desk']) deskRecords = deskRecords.filter(r => r.code === activeRecordFilters['desk']);
+  const deskCount = document.getElementById('count-desk-counted');
+  if (deskCount) deskCount.innerText = deskRecords.filter(isActiveRecord).length;
+  const deskArea = document.getElementById('desk-records-area');
+  if (deskArea) deskArea.innerHTML = generateRecordCards(deskRecords, '本區本月尚無盤點紀錄', true, true);
 
   let onlineRecords = myRecordsData.filter(r => r.type === '線上調劑');
   let onlineAllRecords = allRecordsData.filter(r => r.type === '線上調劑');
@@ -849,13 +857,17 @@ export function renderAllRecordLists() {
     onlineRecords = onlineRecords.filter(r => r.code === activeRecordFilters['online']);
     onlineAllRecords = onlineAllRecords.filter(r => r.code === activeRecordFilters['online']);
   }
-  const onlineCount = document.getElementById('count-online-counted'); if (onlineCount) onlineCount.innerText = onlineRecords.length;
-  const onlineAllCount = document.getElementById('count-online-all'); if (onlineAllCount) onlineAllCount.innerText = onlineAllRecords.length;
-  const onlineArea = document.getElementById('online-records-area'); if (onlineArea) onlineArea.innerHTML = generateRecordCards(onlineRecords, '本月尚無線上調劑紀錄', true);
-  const onlineAllArea = document.getElementById('online-all-records-area'); if (onlineAllArea) onlineAllArea.innerHTML = generateRecordCards(onlineAllRecords, '本月尚無任何線上調劑紀錄', false); 
+  const onlineCount = document.getElementById('count-online-counted');
+  if (onlineCount) onlineCount.innerText = onlineRecords.filter(isActiveRecord).length;
+  const onlineAllCount = document.getElementById('count-online-all');
+  if (onlineAllCount) onlineAllCount.innerText = onlineAllRecords.filter(isActiveRecord).length;
+  const onlineArea = document.getElementById('online-records-area');
+  if (onlineArea) onlineArea.innerHTML = generateRecordCards(onlineRecords, '本月尚無線上調劑紀錄', true);
+  const onlineAllArea = document.getElementById('online-all-records-area');
+  if (onlineAllArea) onlineAllArea.innerHTML = generateRecordCards(onlineAllRecords, '本月尚無任何線上調劑紀錄', false);
 
   let allMyRecords = [...myRecordsData];
-  let allGlobalRecords = [...allRecordsData]; 
+  let allGlobalRecords = [...allRecordsData];
   const startDateStr = document.getElementById('filter-date-start') ? document.getElementById('filter-date-start').value : '';
   const endDateStr = document.getElementById('filter-date-end') ? document.getElementById('filter-date-end').value : '';
   if (activeRecordFilters['records']) {
@@ -874,10 +886,14 @@ export function renderAllRecordLists() {
     allMyRecords = allMyRecords.filter(dFilter);
     allGlobalRecords = allGlobalRecords.filter(dFilter);
   }
-  const totalCount = document.getElementById('user-records-count'); if (totalCount) totalCount.innerText = allMyRecords.length;
-  const allCount = document.getElementById('all-records-count'); if (allCount) allCount.innerText = allGlobalRecords.length; 
-  const userArea = document.getElementById('user-records-area'); if (userArea) userArea.innerHTML = generateRecordCards(allMyRecords, '查無符合條件的紀錄', true); 
-  const globalArea = document.getElementById('all-records-area'); if (globalArea) globalArea.innerHTML = generateRecordCards(allGlobalRecords, '查無符合條件的紀錄', true); 
+  const totalCount = document.getElementById('user-records-count');
+  if (totalCount) totalCount.innerText = allMyRecords.filter(isActiveRecord).length;
+  const allCount = document.getElementById('all-records-count');
+  if (allCount) allCount.innerText = allGlobalRecords.filter(isActiveRecord).length;
+  const userArea = document.getElementById('user-records-area');
+  if (userArea) userArea.innerHTML = generateRecordCards(allMyRecords, '查無符合條件的紀錄', true);
+  const globalArea = document.getElementById('all-records-area');
+  if (globalArea) globalArea.innerHTML = generateRecordCards(allGlobalRecords, '查無符合條件的紀錄', true);
 }
 
 export function generateRecordCards(recordsArray, emptyMsg, allowEdit, showLocHints = false) { 
