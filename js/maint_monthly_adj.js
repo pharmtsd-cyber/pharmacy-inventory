@@ -285,12 +285,12 @@ function applyAdjStageGroupVisibility(stage) {
 
   tbl.classList.remove('hide-g1', 'hide-g2', 'hide-g3');
 
-  if (stage === 1) {
-    // 只有第 1 天月 SAP：顯示藍色（預盤），隱藏綠色與紫色
+  if (stage <= 1) {
+    // 尚無月 SAP 或只有第 1 天月 SAP：顯示藍色（預盤），隱藏綠色與紫色，且當日篩選設為全部避免空表
     tbl.classList.add('hide-g2', 'hide-g3');
-    if (fltPrev && fltPrev.value === 'ALL') fltPrev.value = 'HAS_VALUE';
     if (fltCurr) fltCurr.value = 'ALL';
-  } else if (stage >= 2) {
+    if (stage === 1 && fltPrev && fltPrev.value === 'ALL') fltPrev.value = 'HAS_VALUE';
+  } else {
     // 第 2 天月 SAP 出現：隱藏藍色，顯示綠色與紫色
     tbl.classList.add('hide-g1');
     if (fltPrev) fltPrev.value = 'ALL';
