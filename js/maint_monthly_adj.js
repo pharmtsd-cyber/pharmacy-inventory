@@ -11,7 +11,7 @@ const UNIT_COLOR_MAP = {
 };
 const unitPrefix = UNIT_PREFIX_MAP[currentDept] || 'BF';
 
-let adjInitData = { headers: [], rows: [], dates: { D1: '', F1: '' }, state: { availableSymbols: [] } };
+let adjInitData = { headers: [], rows: [], stage: 0, dates: { D1: '', F1: '' }, state: { availableSymbols: [] } };
 let adjFilteredRows = [];
 let adjSort = { colIndex: -1, order: 'none' };
 let adjNeedsRefresh = false;
@@ -277,6 +277,27 @@ export function toggleCustomNumRangeInputs() {
   if (valWrap) valWrap.classList.toggle('d-none', op === 'NONE');
 }
 
+function applyAdjStageGroupVisibility(stage) {
+  const tbl = document.getElementById('adj-data-table');
+  const fltPrev = document.getElementById('adj-filter-prev');
+  const fltCurr = document.getElementById('adj-filter-curr');
+  if (!tbl) return;
+
+  tbl.classList.remove('hide-g1', 'hide-g2', 'hide-g3');
+
+  if (stage === 1) {
+    // 只有第 1 天月 SAP：顯示藍色（預盤），隱藏綠色與紫色
+    tbl.classList.add('hide-g2', 'hide-g3');
+    if (fltPrev && fltPrev.value === 'ALL') fltPrev.value = 'HAS_VALUE';
+    if (fltCurr) fltCurr.value = 'ALL';
+  } else if (stage >= 2) {
+    // 第 2 天月 SAP 出現：隱藏藍色，顯示綠色與紫色
+    tbl.classList.add('hide-g1');
+    if (fltPrev) fltPrev.value = 'ALL';
+    if (fltCurr && fltCurr.value === 'ALL') fltCurr.value = 'HAS_VALUE';
+  }
+}
+
 export function loadAdjInventoryData(silent = false) {
   const unitCode = activeAdjUnitCode || unitPrefix;
   const targetMonth = getAdjGlobalMonth();
@@ -286,11 +307,17 @@ export function loadAdjInventoryData(silent = false) {
     if (!res || !res.success) return alert('載入調帳資料失敗：' + (res?.message || '未知錯誤'));
     adjInitData = res;
 
+    const stage = Number(res.stage) || 0;
+    applyAdjStageGroupVisibility(stage);
+
     const infoEl = document.getElementById('adj-detected-sap-info');
     if (infoEl) {
       const d1 = res.dates?.D1 || '尚無月SAP';
-      const f1 = res.dates?.F1 || '尚無月SAP';
-      infoEl.innerHTML = `<i class="bi bi-calendar-check"></i> ${targetMonth} 自動對應：前日SAP/APP 基準日 <span class="badge bg-info text-dark">${d1}</span> ｜ 當日SAP/APP 基準日 <span class="badge bg-primary">${f1}</span>`;
+      const f1 = stage >= 2 ? (res.dates?.F1 || '尚無月SAP') : '尚未到第2次盤點';
+      const stageTag = stage === 1
+        ? '<span class="badge bg-primary ms-1">第1次預盤（顯示藍色）</span>'
+        : (stage >= 2 ? '<span class="badge bg-success ms-1">第2次盤點（顯示綠/紫）</span>' : '');
+      infoEl.innerHTML = `<i class="bi bi-calendar-check"></i> ${targetMonth} 自動對應：前日SAP/APP 基準日 <span class="badge bg-info text-dark">${d1}</span> ｜ 當日SAP/APP 基準日 <span class="badge bg-primary">${f1}</span> ${stageTag}`;
     }
 
     const symSel = document.getElementById('adj-filter-symbol');
