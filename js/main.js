@@ -1,273 +1,534 @@
-import { activeUploads, syncOfflineData } from './api.js';
-import { session, DEPT_NAME, DEPT_COLOR, currentDept } from './config.js';
-import { switchView } from './ui.js';
-import { handleLogin, handleLogout, backToLobby } from './auth.js';
-import {
-  openDrugMasterListView,
-  loadDrugMasterCatalog,
-  onDrugMasterCatalogSearchInput,
-  selectDrugMasterCatalogItem,
-  clearDrugMasterCatalogSearch,
-  renderDrugMasterCatalog,
-  openDrugLocationsModal
-} from './maint_drug_mgmt.js';
-import { onHierSearchInput, selectHierSearchCandidate, clearHierSearchFilter } from './maint_hierarchy.js';
+import { fetchBackend } from './api.js';
+import { toggleLoader, showToast } from './ui.js';
+import { currentDept, session } from './config.js';
 
-Object.assign(window, {
-  onHierSearchInput,
-  selectHierSearchCandidate,
-  clearHierSearchFilter,
-  openDrugMasterListView,
-  loadDrugMasterCatalog,
-  onDrugMasterCatalogSearchInput,
-  selectDrugMasterCatalogItem,
-  clearDrugMasterCatalogSearch,
-  renderDrugMasterCatalog,
-  openDrugLocationsModal
-});
+const UNIT_PREFIX_MAP = { opd: 'BA', ipd: 'BF', erd: 'BE', comp: 'BG' };
+const unitPrefix = UNIT_PREFIX_MAP[currentDept] || 'BF';
 
-import * as dailyMod from './daily.js';
-import * as monthlyMod from './monthly.js';
-import * as historyMod from './history.js';
-import * as usersPortalMod from './maint_users_portal.js';
-import * as drugMgmtMod from './maint_drug_mgmt.js';
-import * as hierMod from './maint_hierarchy.js';
-import * as monthlyAdjMod from './maint_monthly_adj.js';
+let hierarchyState = {
+  unitCode: unitPrefix,
+  areas: [],
+  tables: [],
+  locations: [],
+  segments: [],
+  selectedAreaId: '',
+  selectedTableId: '',
+  baselineSnapshot: '',
+  dragLocOrderSnapshot: []
+};
 
-
-// ==========================================
-// 自動將各模組匯出的函式掛載至 window（供 HTML onclick 呼叫）
-// ==========================================
-function exposeFunctions(...modules) {
-  for (const mod of modules) {
-    for (const [key, val] of Object.entries(mod)) {
-      if (typeof val === 'function') {
-        window[key] = val;
-      }
-    }
-  }
+function getActiveHierarchyUnit() {
+  const sel = document.getElementById('hier-unit-select');
+  return (sel && sel.value) ? String(sel.value).trim().toUpperCase() : (hierarchyState.unitCode || unitPrefix);
 }
 
-exposeFunctions(
-  dailyMod,
-  monthlyMod,
-  historyMod,
-  usersPortalMod,
-  drugMgmtMod,
-  hierMod,
-  monthlyAdjMod
-);
-
-// ==========================================
-// 基礎共用與導覽函式
-// ==========================================
-window.switchView = switchView;
-window.handleLogin = handleLogin;
-window.backToLobby = function() {
-  if (typeof hierMod.confirmLeaveHierarchy === 'function' && !hierMod.confirmLeaveHierarchy()) return;
-  backToLobby();
-};
-window.enterPharmacy = function(deptCode) { window.location.href = `?dept=${deptCode}`; };
-window.openMaintenanceLink = function() { hierMod.initHierarchyMaintenance(); };
-
-window.selectMode = function(modeName) {
-  session.mode = modeName;
-  if (modeName === '每日盤點') dailyMod.initDailyMode();
-  else if (modeName === '月盤點') monthlyMod.initMonthlyMode();
-};
-
-// ==========================================
-// 離線與背景同步防呆包裝（覆蓋預設同名函式）
-// ==========================================
-window.addEventListener('beforeunload', function (e) {
-  const mCount = typeof monthlyMod.getMonthlyQueueCount === 'function' ? monthlyMod.getMonthlyQueueCount() : 0;
-  const dCount = typeof dailyMod.getDailyQueueCount === 'function' ? dailyMod.getDailyQueueCount() : 0;
-  const hasHierUnsaved = typeof hierMod.hasUnsavedHierarchyChanges === 'function' ? hierMod.hasUnsavedHierarchyChanges() : false;
-  if (activeUploads > 0 || mCount > 0 || dCount > 0 || hasHierUnsaved) {
-    if (mCount > 0 && typeof monthlyMod.flushMonthlyQueue === 'function') monthlyMod.flushMonthlyQueue({ showBlockingLoader: false });
-    if (dCount > 0 && typeof dailyMod.flushDailyQueue === 'function') dailyMod.flushDailyQueue({ showBlockingLoader: false });
-    const msg = hasHierUnsaved
-      ? '分層儲位維護尚有未存檔的變更，確定要離開嗎？'
-      : '尚有待同步的盤點資料，請等待同步完成再關閉網頁！';
-    e.preventDefault();
-    e.returnValue = msg;
-    return msg;
-  }
-});
-
-window.backToModeSelect = function() {
-  if (typeof hierMod.confirmLeaveHierarchy === 'function' && !hierMod.confirmLeaveHierarchy()) return;
-  if (activeUploads > 0) { alert('⚠️ 系統正在背景同步，請稍候再離開。'); return; }
-  const mCount = typeof monthlyMod.getMonthlyQueueCount === 'function' ? monthlyMod.getMonthlyQueueCount() : 0;
-  const dCount = typeof dailyMod.getDailyQueueCount === 'function' ? dailyMod.getDailyQueueCount() : 0;
-  if (mCount > 0) { monthlyMod.flushMonthlyQueue({ showBlockingLoader: true, onComplete: () => switchView('view-mode-select') }); return; }
-  if (dCount > 0) { dailyMod.flushDailyQueue({ showBlockingLoader: true, onComplete: () => switchView('view-mode-select') }); return; }
-  switchView('view-mode-select');
-};
-
-window.handleMonthlyBack = function() {
-  if (activeUploads > 0) { alert('⚠️ 系統正在背景同步，請稍候。'); return; }
-  monthlyMod.handleMonthlyBack();
-};
-
-window.handleLogout = function() {
-  if (typeof hierMod.confirmLeaveHierarchy === 'function' && !hierMod.confirmLeaveHierarchy()) return;
-  const mCount = typeof monthlyMod.getMonthlyQueueCount === 'function' ? monthlyMod.getMonthlyQueueCount() : 0;
-  const dCount = typeof dailyMod.getDailyQueueCount === 'function' ? dailyMod.getDailyQueueCount() : 0;
-  if (mCount > 0) { monthlyMod.flushMonthlyQueue({ showBlockingLoader: true, onComplete: (s) => { if (s) handleLogout(); } }); return; }
-  if (dCount > 0) { dailyMod.flushDailyQueue({ showBlockingLoader: true, onComplete: (s) => { if (s) handleLogout(); } }); return; }
-  handleLogout();
-};
-
-window.addEventListener('online', () => {
-  syncOfflineData();
-  if (typeof monthlyMod.getMonthlyQueueCount === 'function' && monthlyMod.getMonthlyQueueCount() > 0) monthlyMod.flushMonthlyQueue({ showBlockingLoader: false });
-  if (typeof dailyMod.getDailyQueueCount === 'function' && dailyMod.getDailyQueueCount() > 0) dailyMod.flushDailyQueue({ showBlockingLoader: false });
-});
-document.addEventListener('DOMContentLoaded', syncOfflineData);
-
-function safeSilentRefresh() {
-  const activeTagName = document.activeElement ? document.activeElement.tagName : '';
-  const isTyping = (activeTagName === 'INPUT' || activeTagName === 'TEXTAREA');
-  const hasOpenModal = document.querySelector('.modal.show') !== null;
-  if (isTyping || hasOpenModal) { setTimeout(safeSilentRefresh, 2000); return; }
-  if (session.mode === '月盤點') monthlyMod.loadUserRecords(() => { monthlyMod.refreshDashboardDataSilently(); });
-  else if (session.mode === '每日盤點' && typeof dailyMod.changeDailyDate === 'function') dailyMod.changeDailyDate();
+function normalizeLocForCompare(loc) {
+  return {
+    loc_code: String(loc.loc_code || '').trim().toUpperCase(),
+    table_id: String(loc.table_id || '').trim().toUpperCase(),
+    row_no: String(loc.row_no || '').trim(),
+    pos_no: String(loc.pos_no || '').trim(),
+    drug_code: String(loc.drug_code || '').trim(),
+    drug_name: String(loc.drug_name || '').trim(),
+    monthly_desc: String(loc.monthly_desc || '').trim(),
+    drug_remark: String(loc.drug_remark || '').trim(),
+    daily_notice: String(loc.daily_notice || '').trim(),
+    is_locked: loc.is_locked ? 1 : 0
+  };
 }
-window.addEventListener('offline-sync-complete', safeSilentRefresh);
 
-// ==========================================
-// 動態套用各單位入口環境與主題色
-// ==========================================
-(function applyDynamicEnvironment() {
-  if (!currentDept) {
-    switchView('view-lobby');
-    document.title = 'FEMH藥學部盤點APP';
-  } else if (currentDept === 'monthly_adj') {
-    document.title = `${DEPT_NAME} — FEMH藥學部盤點APP`;
-    document.documentElement.style.setProperty('--academic-primary', '#495057');
-    const brandEl = document.querySelector('.navbar-brand');
-    if (brandEl) brandEl.innerHTML = `<i class="bi bi-calculator-fill"></i> ${DEPT_NAME}`;
-    monthlyAdjMod.initMonthlyAdjPortal();
-  } else {
-    switchView('view-login');
-    document.title = `${DEPT_NAME} — FEMH藥學部盤點APP`;
-    document.documentElement.style.setProperty('--academic-primary', DEPT_COLOR);
-    const brandEl = document.querySelector('.navbar-brand');
-    if (brandEl) brandEl.innerHTML = `<i class="bi bi-capsule"></i> ${DEPT_NAME}`;
-    const loginTitle = document.getElementById('login-portal-title');
-    if (loginTitle) loginTitle.innerText = `【${DEPT_NAME}】身分驗證`;
+function isSameLocationRecord(a, b) {
+  if (!a || !b) return false;
+  const x = normalizeLocForCompare(a);
+  const y = normalizeLocForCompare(b);
+  return (
+    x.loc_code === y.loc_code &&
+    x.table_id === y.table_id &&
+    x.row_no === y.row_no &&
+    x.pos_no === y.pos_no &&
+    x.drug_code === y.drug_code &&
+    x.drug_name === y.drug_name &&
+    x.monthly_desc === y.monthly_desc &&
+    x.drug_remark === y.drug_remark &&
+    x.daily_notice === y.daily_notice &&
+    x.is_locked === y.is_locked
+  );
+}
+
+function buildHierarchySnapshot() {
+  return JSON.stringify({
+    areas: (hierarchyState.areas || []).map(a => ({
+      area_id: String(a.area_id || '').trim().toUpperCase(),
+      area_code: String(a.area_code || '').trim().toUpperCase(),
+      area_name: String(a.area_name || '').trim(),
+      area_desc: String(a.area_desc || '').trim(),
+      is_locked: a.is_locked ? 1 : 0
+    })),
+    tables: (hierarchyState.tables || []).map(t => ({
+      table_id: String(t.table_id || '').trim().toUpperCase(),
+      area_code: String(t.area_code || '').trim().toUpperCase(),
+      table_code: String(t.table_code || '').trim().toUpperCase(),
+      table_name: String(t.table_name || '').trim(),
+      table_desc: String(t.table_desc || '').trim(),
+      is_locked: t.is_locked ? 1 : 0,
+      is_section_start: Number(t.is_section_start) || 0
+    })),
+    locations: (hierarchyState.locations || []).map(normalizeLocForCompare),
+    segments: (hierarchyState.segments || []).map(s => ({
+      segment_id: String(s.segment_id || '').trim(),
+      table_id: String(s.table_id || '').trim().toUpperCase(),
+      segment_no: Number(s.segment_no) || 1,
+      segment_name: String(s.segment_name || '').trim()
+    }))
+  });
+}
+
+function syncDragSnapshot() {
+  hierarchyState.dragLocOrderSnapshot = (hierarchyState.locations || [])
+    .map(l => String(l.loc_code || '').trim().toUpperCase())
+    .filter(Boolean);
+}
+
+function hasDragOrderChanged() {
+  const curOrder = (hierarchyState.locations || [])
+    .map(l => String(l.loc_code || '').trim().toUpperCase())
+    .filter(Boolean);
+  const prevOrder = hierarchyState.dragLocOrderSnapshot || [];
+  if (curOrder.length !== prevOrder.length) return true;
+  for (let i = 0; i < curOrder.length; i++) {
+    if (curOrder[i] !== prevOrder[i]) return true;
   }
-})();
+  return false;
+}
 
-// ==========================================
-// 小算盤與全域搜尋下拉鍵盤導覽
-// ==========================================
-let calcTargetId = null;
-let calcExpression = '';
+export function hasUnsavedHierarchyChanges() {
+  if (!hierarchyState.baselineSnapshot) return false;
+  return buildHierarchySnapshot() !== hierarchyState.baselineSnapshot;
+}
 
-window.openCalculator = function(targetId, title = '小算盤') {
-  calcTargetId = targetId;
-  const targetInput = document.getElementById(targetId);
-  calcExpression = targetInput ? targetInput.value || '' : '';
-  document.getElementById('calc-title').innerText = title;
-  updateCalcDisplay();
-  const calcModal = new window.bootstrap.Modal(document.getElementById('calculatorModal'));
-  calcModal.show();
-};
-window.calcPress = function(val) { if (calcExpression === 'Error') calcExpression = ''; calcExpression += val; updateCalcDisplay(); };
-window.calcClear = function() { calcExpression = ''; updateCalcDisplay(); };
-window.calcBackspace = function() { if (calcExpression === 'Error') calcExpression = ''; calcExpression = calcExpression.toString().slice(0, -1); updateCalcDisplay(); };
-window.calcEqual = function() {
-  if (!calcExpression) return;
+export function confirmLeaveHierarchy() {
+  if (!hasUnsavedHierarchyChanges()) return true;
+  return confirm('分層儲位維護尚有未存檔的變更，確定要離開嗎？');
+}
+
+export async function initHierarchyMaintenance() {
+  await loadHierarchyMaintenance(false);
+}
+
+export async function loadHierarchyMaintenance(silent = false) {
+  const unitCode = getActiveHierarchyUnit();
+  hierarchyState.unitCode = unitCode;
+  if (!silent) toggleLoader(true, `載入 ${unitCode} 分層儲位架構...`);
+
   try {
-    const sanitized = calcExpression.toString().replace(/[^-()\d/*+.]/g, '');
-    let result = new Function('return ' + sanitized)();
-    if (result !== undefined && !isNaN(result)) {
-      result = Math.round(result * 1000) / 1000;
-      calcExpression = result.toString();
-    } else {
-      calcExpression = 'Error';
+    const res = await fetchBackend('getHierarchyData', { unitCode });
+    if (!silent) toggleLoader(false);
+    if (!res || !res.success) {
+      alert('載入分層儲位失敗：' + (res?.message || '未知錯誤'));
+      return;
     }
-  } catch (e) {
-    calcExpression = 'Error';
-  }
-  updateCalcDisplay();
-};
-window.calcConfirm = function() {
-  window.calcEqual();
-  if (calcExpression !== 'Error' && calcExpression !== '') {
-    const target = document.getElementById(calcTargetId);
-    if (target) {
-      target.value = calcExpression;
-      target.dispatchEvent(new Event('input'));
+
+    hierarchyState.areas = res.areas || [];
+    hierarchyState.tables = res.tables || [];
+    hierarchyState.locations = res.locations || [];
+    hierarchyState.segments = res.segments || [];
+
+    if (!hierarchyState.selectedAreaId && hierarchyState.areas.length > 0) {
+      hierarchyState.selectedAreaId = hierarchyState.areas[0].area_id;
     }
-  }
-  window.bootstrap.Modal.getInstance(document.getElementById('calculatorModal')).hide();
-};
-function updateCalcDisplay() {
-  const display = document.getElementById('calc-display');
-  if (display) {
-    display.innerText = calcExpression || '0';
-    display.scrollLeft = display.scrollWidth;
+    if (!hierarchyState.selectedTableId && hierarchyState.tables.length > 0) {
+      hierarchyState.selectedTableId = hierarchyState.tables[0].table_id;
+    }
+
+    hierarchyState.baselineSnapshot = buildHierarchySnapshot();
+    syncDragSnapshot();
+    renderHierarchyUI();
+    if (!silent) showToast('已載入最新分層儲位資料');
+  } catch (err) {
+    if (!silent) toggleLoader(false);
+    alert('載入分層儲位異常：' + err.message);
   }
 }
 
-let globalSearchFocus = -1;
-let blockSearchKeyup = false;
-
-window.addEventListener('keyup', function(e) {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
-    if (blockSearchKeyup) {
-      e.stopPropagation();
-      blockSearchKeyup = false;
-    }
-  }
-}, true);
-
-document.addEventListener('keydown', function(e) {
-  if (e.target.tagName !== 'INPUT') return;
-  const activeDropdown = Array.from(document.querySelectorAll('.search-dropdown, [id$="-dropdown"]')).find(d => d.style.display === 'block');
-  if (!activeDropdown) { globalSearchFocus = -1; return; }
-  const items = activeDropdown.getElementsByClassName('search-dropdown-item');
-  if (items.length === 0) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
-    e.preventDefault();
-    blockSearchKeyup = true;
-    if (e.key === 'ArrowDown') { globalSearchFocus++; updateGlobalSearchFocus(items); }
-    else if (e.key === 'ArrowUp') { globalSearchFocus--; updateGlobalSearchFocus(items); }
-    else if (e.key === 'Enter') {
-      const targetIndex = globalSearchFocus > -1 ? globalSearchFocus : 0;
-      if (items[targetIndex]) {
-        items[targetIndex].click();
-        globalSearchFocus = -1;
-      }
-    }
-  } else {
-    globalSearchFocus = -1;
-  }
-});
-
-function updateGlobalSearchFocus(items) {
-  for (let i = 0; i < items.length; i++) { items[i].style.backgroundColor = ''; }
-  if (globalSearchFocus >= items.length) globalSearchFocus = 0;
-  if (globalSearchFocus < 0) globalSearchFocus = (items.length - 1);
-  items[globalSearchFocus].style.backgroundColor = '#e2e3e5';
-  items[globalSearchFocus].scrollIntoView({ block: 'nearest' });
+export function renderHierarchyUI() {
+  renderHierarchyAreas();
+  renderHierarchyTables();
+  renderHierarchyLocations();
 }
 
-window.goPrevLayer = function() {
-  const activeView = document.querySelector('.view-section.active');
-  const viewId = activeView ? activeView.id : '';
-  if (viewId === 'view-monthly-app') {
-    window.handleMonthlyBack();
-  } else if (viewId === 'view-daily-app' || viewId === 'view-maintenance') {
-    window.backToModeSelect();
-  } else if (viewId === 'view-history-app') {
-    switchView('view-daily-app');
-  } else if (viewId === 'view-monthly-adj' && typeof monthlyAdjMod.handleMonthlyAdjPrevLayer === 'function') {
-    monthlyAdjMod.handleMonthlyAdjPrevLayer();
-  } else {
-    window.backToLobby();
+function renderHierarchyAreas() {
+  const container = document.getElementById('hier-area-list');
+  if (!container) return;
+  if (!hierarchyState.areas.length) {
+    container.innerHTML = '<div class="text-muted small py-2">尚無區域資料</div>';
+    return;
   }
-};
+
+  container.innerHTML = hierarchyState.areas.map(a => {
+    const active = String(a.area_id) === String(hierarchyState.selectedAreaId);
+    return `
+      <div class="d-flex justify-content-between align-items-center p-2 mb-1 rounded border ${active ? 'bg-light border-primary fw-bold' : 'bg-white'}"
+           style="cursor:pointer;" onclick="selectHierarchyArea('${a.area_id}')">
+        <div>
+          <span class="badge bg-secondary me-1">${a.area_code || a.area_id}</span>
+          <span>${a.area_name || ''}</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-danger py-0"
+                onclick="event.stopPropagation(); deleteHierarchyArea('${a.area_id}')">刪除</button>
+      </div>`;
+  }).join('');
+}
+
+export function selectHierarchyArea(areaId) {
+  hierarchyState.selectedAreaId = areaId;
+  const matchedTbl = (hierarchyState.tables || []).find(t => String(t.area_code) === String(areaId));
+  hierarchyState.selectedTableId = matchedTbl ? matchedTbl.table_id : '';
+  renderHierarchyUI();
+}
+
+function renderHierarchyTables() {
+  const container = document.getElementById('hier-table-list');
+  if (!container) return;
+  const list = hierarchyState.selectedAreaId
+    ? (hierarchyState.tables || []).filter(t => String(t.area_code) === String(hierarchyState.selectedAreaId))
+    : (hierarchyState.tables || []);
+
+  if (!list.length) {
+    container.innerHTML = '<div class="text-muted small py-2">此區域尚無盤點表</div>';
+    return;
+  }
+
+  container.innerHTML = list.map(t => {
+    const active = String(t.table_id) === String(hierarchyState.selectedTableId);
+    return `
+      <div class="d-flex justify-content-between align-items-center p-2 mb-1 rounded border ${active ? 'bg-light border-success fw-bold' : 'bg-white'}"
+           style="cursor:pointer;" onclick="selectHierarchyTable('${t.table_id}')">
+        <div>
+          <span class="badge bg-info text-dark me-1">${t.table_id}</span>
+          <span>${t.table_name || ''}</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-danger py-0"
+                onclick="event.stopPropagation(); deleteHierarchyTable('${t.table_id}')">刪除</button>
+      </div>`;
+  }).join('');
+}
+
+export function selectHierarchyTable(tableId) {
+  hierarchyState.selectedTableId = tableId;
+  renderHierarchyLocations();
+}
+
+function renderHierarchyLocations() {
+  const tbody = document.getElementById('hier-location-tbody');
+  if (!tbody) return;
+
+  const kw = (document.getElementById('hier-loc-search')?.value || '').toLowerCase().trim();
+  let list = hierarchyState.selectedTableId
+    ? (hierarchyState.locations || []).filter(l => String(l.table_id) === String(hierarchyState.selectedTableId))
+    : (hierarchyState.locations || []);
+
+  if (kw) {
+    list = list.filter(l =>
+      (`${l.loc_code || ''} ${l.drug_code || ''} ${l.drug_name || ''} ${l.monthly_desc || ''} ${l.drug_remark || ''} ${l.daily_notice || ''}`)
+        .toLowerCase()
+        .includes(kw)
+    );
+  }
+
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">無符合的儲位資料</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map((loc, idx) => {
+    const code = String(loc.loc_code || '').trim();
+    return `
+      <tr draggable="true" data-loc-code="${code}"
+          ondragstart="onHierarchyRowDragStart(event, '${code}')"
+          ondragover="onHierarchyRowDragOver(event)"
+          ondrop="onHierarchyRowDrop(event, '${code}')">
+        <td class="text-center text-secondary" style="cursor:grab;" title="拖拉調整順序">
+          <i class="bi bi-grip-vertical"></i> ${idx + 1}
+        </td>
+        <td class="fw-bold text-nowrap">${code}</td>
+        <td class="text-nowrap">${loc.drug_code || ''}</td>
+        <td class="fw-bold">${loc.drug_name || ''}</td>
+        <td>
+          <input type="text" class="form-control form-control-sm" id="hier-desc-${code}"
+                 value="${escapeAttr(loc.monthly_desc || '')}" placeholder="盤點說明">
+        </td>
+        <td>
+          <input type="text" class="form-control form-control-sm" id="hier-remark-${code}"
+                 value="${escapeAttr(loc.drug_remark || '')}" placeholder="藥品備註">
+        </td>
+        <td>
+          <input type="text" class="form-control form-control-sm" id="hier-notice-${code}"
+                 value="${escapeAttr(loc.daily_notice || '')}" placeholder="盤點注意">
+        </td>
+        <td class="text-center text-nowrap">
+          <button type="button" class="btn btn-sm btn-success fw-bold me-1 py-0"
+                  onclick="saveSingleLocationEdit('${code}')">存此筆</button>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0"
+                  onclick="deleteSingleLocation('${code}')">刪除</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+export function onHierSearchInput() {
+  const input = document.getElementById('hier-loc-search');
+  const dropdown = document.getElementById('hier-search-dropdown');
+  const kw = (input?.value || '').toLowerCase().trim();
+
+  renderHierarchyLocations();
+
+  if (!dropdown) return;
+  if (!kw) {
+    dropdown.style.display = 'none';
+    dropdown.innerHTML = '';
+    return;
+  }
+
+  const matches = (hierarchyState.locations || [])
+    .filter(l => (`${l.loc_code || ''} ${l.drug_code || ''} ${l.drug_name || ''}`).toLowerCase().includes(kw))
+    .slice(0, 12);
+
+  if (!matches.length) {
+    dropdown.style.display = 'none';
+    dropdown.innerHTML = '';
+    return;
+  }
+
+  dropdown.innerHTML = matches.map(m => {
+    const code = String(m.loc_code || '').trim();
+    const safeName = String(m.drug_name || '').replace(/'/g, "\\'");
+    return `
+      <div class="search-dropdown-item" onclick="selectHierSearchCandidate('${code}', '${safeName}')">
+        <div class="fw-bold text-primary">${code} — ${m.drug_name || ''}</div>
+        <div class="small text-muted">代碼：${m.drug_code || '-'} ｜ 盤點表：${m.table_id || '-'}</div>
+      </div>`;
+  }).join('');
+  dropdown.style.display = 'block';
+}
+
+export function selectHierSearchCandidate(locCode, drugName = '') {
+  const code = String(locCode || '').trim().toUpperCase();
+  const targetLoc = (hierarchyState.locations || []).find(
+    l => String(l.loc_code || '').trim().toUpperCase() === code
+  );
+  if (targetLoc && targetLoc.table_id) {
+    hierarchyState.selectedTableId = targetLoc.table_id;
+    const matchedTbl = (hierarchyState.tables || []).find(t => String(t.table_id) === String(targetLoc.table_id));
+    if (matchedTbl && matchedTbl.area_code) {
+      hierarchyState.selectedAreaId = matchedTbl.area_code;
+    }
+  }
+  const input = document.getElementById('hier-loc-search');
+  if (input) input.value = code || drugName;
+  const dropdown = document.getElementById('hier-search-dropdown');
+  if (dropdown) dropdown.style.display = 'none';
+  renderHierarchyUI();
+}
+
+export function clearHierSearchFilter() {
+  const input = document.getElementById('hier-loc-search');
+  if (input) input.value = '';
+  const dropdown = document.getElementById('hier-search-dropdown');
+  if (dropdown) dropdown.style.display = 'none';
+  renderHierarchyLocations();
+}
+
+function escapeAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+let draggingLocCode = null;
+
+export function onHierarchyRowDragStart(event, locCode) {
+  draggingLocCode = String(locCode || '').trim().toUpperCase();
+  if (event?.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', draggingLocCode);
+  }
+}
+
+export function onHierarchyRowDragOver(event) {
+  if (event) event.preventDefault();
+}
+
+export function onHierarchyRowDrop(event, targetLocCode) {
+  if (event) event.preventDefault();
+  const srcCode = draggingLocCode || (event?.dataTransfer ? event.dataTransfer.getData('text/plain') : '');
+  const dstCode = String(targetLocCode || '').trim().toUpperCase();
+  draggingLocCode = null;
+
+  if (!srcCode || !dstCode || srcCode === dstCode) return;
+
+  const allLocs = [...(hierarchyState.locations || [])];
+  const srcIdx = allLocs.findIndex(l => String(l.loc_code || '').trim().toUpperCase() === srcCode);
+  const dstIdx = allLocs.findIndex(l => String(l.loc_code || '').trim().toUpperCase() === dstCode);
+  if (srcIdx === -1 || dstIdx === -1) return;
+
+  const [moved] = allLocs.splice(srcIdx, 1);
+  allLocs.splice(dstIdx, 0, moved);
+  hierarchyState.locations = allLocs;
+  renderHierarchyLocations();
+
+  if (hasDragOrderChanged()) {
+    saveHierarchyDragOrder();
+  }
+}
+
+// 1. 單筆直接存檔（只存有異動的該筆儲位，不走整批覆蓋）
+export async function saveSingleLocationEdit(locCode) {
+  const code = String(locCode || '').trim().toUpperCase();
+  const idx = (hierarchyState.locations || []).findIndex(l => String(l.loc_code || '').trim().toUpperCase() === code);
+  if (idx === -1) return;
+
+  const currentLoc = hierarchyState.locations[idx];
+  const updatedLoc = {
+    ...currentLoc,
+    monthly_desc: (document.getElementById(`hier-desc-${code}`)?.value ?? currentLoc.monthly_desc ?? '').trim(),
+    drug_remark: (document.getElementById(`hier-remark-${code}`)?.value ?? currentLoc.drug_remark ?? '').trim(),
+    daily_notice: (document.getElementById(`hier-notice-${code}`)?.value ?? currentLoc.daily_notice ?? '').trim()
+  };
+
+  if (isSameLocationRecord(currentLoc, updatedLoc)) {
+    showToast('此筆儲位資料無異動，無需存檔');
+    return;
+  }
+
+  const unitCode = getActiveHierarchyUnit();
+  toggleLoader(true, `儲存儲位 [${code}]...`);
+  try {
+    const res = await fetchBackend('saveLocationRecord', {
+      unitCode,
+      location: updatedLoc,
+      editor: session.id || session.name || ''
+    });
+    toggleLoader(false);
+    if (!res || !res.success) {
+      alert('單筆存檔失敗：' + (res?.message || '未知錯誤'));
+      return;
+    }
+    hierarchyState.locations[idx] = updatedLoc;
+    hierarchyState.baselineSnapshot = buildHierarchySnapshot();
+    showToast(`已直接儲存儲位 [${code}]`);
+  } catch (err) {
+    toggleLoader(false);
+    alert('單筆存檔異常：' + err.message);
+  }
+}
+
+export async function deleteSingleLocation(locCode) {
+  const code = String(locCode || '').trim().toUpperCase();
+  if (!code || !confirm(`確定要刪除儲位 [${code}] 嗎？`)) return;
+
+  const unitCode = getActiveHierarchyUnit();
+  toggleLoader(true, `刪除儲位 [${code}]...`);
+  try {
+    const res = await fetchBackend('deleteLocationRecord', { unitCode, locCode: code });
+    toggleLoader(false);
+    if (!res || !res.success) {
+      alert('刪除失敗：' + (res?.message || '未知錯誤'));
+      return;
+    }
+    hierarchyState.locations = (hierarchyState.locations || []).filter(
+      l => String(l.loc_code || '').trim().toUpperCase() !== code
+    );
+    hierarchyState.baselineSnapshot = buildHierarchySnapshot();
+    syncDragSnapshot();
+    renderHierarchyLocations();
+    showToast(`已刪除儲位 [${code}]`);
+  } catch (err) {
+    toggleLoader(false);
+    alert('刪除異常：' + err.message);
+  }
+}
+
+// 2. 拖拉排序有異動才執行批次存檔
+export async function saveHierarchyDragOrder() {
+  if (!hasDragOrderChanged()) {
+    showToast('儲位排序無異動，無需批次存檔');
+    return;
+  }
+
+  const unitCode = getActiveHierarchyUnit();
+  toggleLoader(true, '偵測到拖拉排序變更，正在批次儲存順序...');
+  try {
+    const res = await fetchBackend('saveFullHierarchy', {
+      unitCode,
+      areas: JSON.stringify(hierarchyState.areas || []),
+      tables: JSON.stringify(hierarchyState.tables || []),
+      locations: JSON.stringify(hierarchyState.locations || []),
+      segments: JSON.stringify(hierarchyState.segments || [])
+    });
+    toggleLoader(false);
+    if (!res || !res.success) {
+      alert('批次排序存檔失敗：' + (res?.message || '未知錯誤'));
+      return;
+    }
+    hierarchyState.baselineSnapshot = buildHierarchySnapshot();
+    syncDragSnapshot();
+    showToast('已更新拖拉後的儲位排序');
+  } catch (err) {
+    toggleLoader(false);
+    alert('批次排序存檔異常：' + err.message);
+  }
+}
+
+// 3. 整體架構存檔（同樣先比對是否有異動，無異動不送寫入）
+export async function saveHierarchyIfChanged() {
+  const currentSnapshot = buildHierarchySnapshot();
+  if (currentSnapshot === hierarchyState.baselineSnapshot) {
+    showToast('分層儲位資料無任何異動，無需存檔');
+    return;
+  }
+
+  const unitCode = getActiveHierarchyUnit();
+  toggleLoader(true, '正在儲存異動的分層儲位資料...');
+  try {
+    const res = await fetchBackend('saveFullHierarchy', {
+      unitCode,
+      areas: JSON.stringify(hierarchyState.areas || []),
+      tables: JSON.stringify(hierarchyState.tables || []),
+      locations: JSON.stringify(hierarchyState.locations || []),
+      segments: JSON.stringify(hierarchyState.segments || [])
+    });
+    toggleLoader(false);
+    if (!res || !res.success) {
+      alert('存檔失敗：' + (res?.message || '未知錯誤'));
+      return;
+    }
+    hierarchyState.baselineSnapshot = buildHierarchySnapshot();
+    syncDragSnapshot();
+    showToast('已儲存異動資料');
+  } catch (err) {
+    toggleLoader(false);
+    alert('存檔異常：' + err.message);
+  }
+}
+
+export async function deleteHierarchyArea(areaId) {
+  if (!areaId || !confirm(`確定要刪除區域 [${areaId}] 嗎？`)) return;
+  const unitCode = getActiveHierarchyUnit();
+  const res = await fetchBackend('deleteAreaRecord', { unitCode, areaId });
+  if (!res || !res.success) return alert('刪除區域失敗：' + (res?.message || '未知錯誤'));
+  if (hierarchyState.selectedAreaId === areaId) hierarchyState.selectedAreaId = '';
+  await loadHierarchyMaintenance(true);
+  showToast('已刪除區域');
+}
+
+export async function deleteHierarchyTable(tableId) {
+  if (!tableId || !confirm(`確定要刪除盤點表 [${tableId}] 嗎？`)) return;
+  const unitCode = getActiveHierarchyUnit();
+  const res = await fetchBackend('deleteTableRecord', { unitCode, tableId });
+  if (!res || !res.success) return alert('刪除盤點表失敗：' + (res?.message || '未知錯誤'));
+  if (hierarchyState.selectedTableId === tableId) hierarchyState.selectedTableId = '';
+  await loadHierarchyMaintenance(true);
+  showToast('已刪除盤點表');
+}
