@@ -846,9 +846,11 @@ export function renderDailyItems() {
     const checkboxHtml = `<input type="checkbox" class="form-check-input mt-1 flex-shrink-0" style="width:1.15rem; height:1.15rem; cursor:pointer;" ${isChecked ? 'checked' : ''} onchange="toggleDailyItemCheck('${item.locCode}', this.checked)">`;
     const cardOpacityClass = isItemHidden ? 'opacity-75 bg-light' : '';
 
+    const noticeText = String(item.infoNotice || '').trim();
+    const memoText = String(item.infoMemo || '').trim();
     let hintHtml = '';
-    if (item.infoNotice && item.infoNotice !== '') hintHtml += `<div class="text-danger small fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>每日盤點注意事項：${item.infoNotice}</div>`;
-    if (item.infoMemo && item.infoMemo !== '') hintHtml += `<div class="text-secondary small mb-0" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${item.infoMemo}</div>`;
+    if (noticeText) hintHtml += `<div class="text-danger small fw-bold ${memoText ? 'mb-1' : 'mb-0'}"><i class="bi bi-exclamation-triangle-fill me-1"></i>每日盤點注意事項：${noticeText}</div>`;
+    if (memoText) hintHtml += `<div class="text-secondary small mb-0" style="font-size: 0.8rem;"><i class="bi bi-info-square-fill me-1"></i>藥品備註：${memoText}</div>`;
 
     if (currentDailyTab === '未盤') {
       const lastRecordHtml = item.lastQty !== '無'
