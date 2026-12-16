@@ -114,7 +114,7 @@ export function hasUnsavedHierarchyChanges() {
   return buildHierarchySnapshot() !== hierarchyState.baselineSnapshot;
 }
 
-function updateDirtyBadge() {
+export function updateDirtyBadge() {
   const badge = document.getElementById('hier-dirty-badge');
   if (!badge) return;
   badge.classList.toggle('d-none', !hasUnsavedHierarchyChanges());
@@ -123,6 +123,10 @@ function updateDirtyBadge() {
 export function confirmLeaveHierarchy() {
   if (!hasUnsavedHierarchyChanges()) return true;
   return confirm('分層儲位維護尚有未存檔的變更，確定要離開嗎？');
+}
+
+export async function openHierarchyWithAuth() {
+  return initHierarchyMaintenance();
 }
 
 export async function initHierarchyMaintenance() {
