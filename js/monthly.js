@@ -808,20 +808,39 @@ export function handleTableSelectChange() {
 }
 
 function findLocationHintByRecord(record) {
+  let desc = '';
+  let remarkByDrugCode = '';
+  const recCodeKey = String(record.code || '').trim().toUpperCase();
+
   for (const t of monthlyTables || []) {
     if (!Array.isArray(t.items)) continue;
-    const matched = t.items.find(i =>
-      (record.loc && i.locCode === record.loc) ||
-      (!record.loc && record.code && i.drugCode === record.code)
-    );
-    if (matched) {
-      return {
-        desc: matched.desc || '',
-        remark: matched.remark || ''
-      };
+    for (const i of t.items) {
+      const sameDrug = recCodeKey && String(i.drugCode || '').trim().toUpperCase() === recCodeKey;
+      if (sameDrug && !remarkByDrugCode && String(i.remark || '').trim()) {
+        remarkByDrugCode = String(i.remark || '').trim();
+      }
+      if (record.loc && i.locCode === record.loc) {
+        desc = i.desc || '';
+        const exactRemark = String(i.remark || '').trim();
+        if (exactRemark) {
+          return { desc, remark: exactRemark };
+        }
+      }
     }
   }
-  return { desc: '', remark: '' };
+
+  if (!desc && !record.loc && recCodeKey) {
+    for (const t of monthlyTables || []) {
+      if (!Array.isArray(t.items)) continue;
+      const matched = t.items.find(i => String(i.drugCode || '').trim().toUpperCase() === recCodeKey);
+      if (matched) {
+        desc = matched.desc || '';
+        break;
+      }
+    }
+  }
+
+  return { desc, remark: remarkByDrugCode };
 }
 
 export function renderAllRecordLists() {
