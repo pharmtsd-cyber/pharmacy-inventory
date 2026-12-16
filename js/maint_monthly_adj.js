@@ -286,12 +286,10 @@ function applyAdjStageGroupVisibility(stage) {
   tbl.classList.remove('hide-g1', 'hide-g2', 'hide-g3');
 
   if (stage <= 1) {
-    // 尚無月 SAP 或只有第 1 天月 SAP：顯示藍色（預盤），隱藏綠色與紫色，且當日篩選設為全部避免空表
     tbl.classList.add('hide-g2', 'hide-g3');
     if (fltCurr) fltCurr.value = 'ALL';
     if (stage === 1 && fltPrev && fltPrev.value === 'ALL') fltPrev.value = 'HAS_VALUE';
   } else {
-    // 第 2 天月 SAP 出現：隱藏藍色，顯示綠色與紫色
     tbl.classList.add('hide-g1');
     if (fltPrev) fltPrev.value = 'ALL';
     if (fltCurr && fltCurr.value === 'ALL') fltCurr.value = 'HAS_VALUE';
@@ -339,8 +337,8 @@ export function handleAdjSortClick(colIndex) {
 }
 
 function getAdjSortValue(row, colIndex) {
-  if (colIndex === 7) return Number(row.rawF) || 0;
-  if (colIndex === 11) return Number(row.rawJ) || 0;
+  if (colIndex === 8) return Number(row.rawF) || 0;
+  if (colIndex === 12) return Number(row.rawJ) || 0;
   if (colIndex === 18) return Number(row.rawQ) || 0;
   const v = row.rowData[colIndex];
   const n = Number(v);
@@ -350,15 +348,15 @@ function getAdjSortValue(row, colIndex) {
 function getAdjNumericFieldValue(row, fieldKey) {
   const rd = row.rowData || [];
   switch (fieldKey) {
-    case 'prev_sap': return Number(rd[2]) || 0;
-    case 'daily_sales': return Number(rd[3]) || 0;
-    case 'theory_qty': return Number(rd[4]) || 0;
-    case 'prev_app': return Number(rd[5]) || 0;
-    case 'bal_diff': return Number(rd[6]) || 0;
+    case 'prev_sap': return Number(rd[3]) || 0;
+    case 'daily_sales': return Number(rd[4]) || 0;
+    case 'theory_qty': return Number(rd[5]) || 0;
+    case 'prev_app': return Number(rd[6]) || 0;
+    case 'bal_diff': return Number(rd[7]) || 0;
     case 'prev_diff_pct': return (Number(row.rawF) || 0) * 100;
-    case 'curr_app': return Number(rd[8]) || 0;
-    case 'curr_sap': return Number(rd[9]) || 0;
-    case 'curr_diff': return Number(rd[10]) || 0;
+    case 'curr_app': return Number(rd[9]) || 0;
+    case 'curr_sap': return Number(rd[10]) || 0;
+    case 'curr_diff': return Number(rd[11]) || 0;
     case 'curr_diff_pct': return (Number(row.rawJ) || 0) * 100;
     case 'adj_qty': return Number(rd[13]) || 0;
     case 'report_qty': return Number(rd[15]) || 0;
@@ -381,9 +379,9 @@ export function applyAdjFilters() {
   const customMax = parseFloat(document.getElementById('adj-custom-max')?.value);
 
   if (kw) rows = rows.filter(r => kw.split(/\s+/).every(t => (`${r.rowData[0]} ${r.rowData[1]}`).toLowerCase().includes(t)));
-  if (sym !== 'ALL') rows = rows.filter(r => String(r.rowData[12] || '').split(/[,，]/).map(s => s.trim()).includes(sym));
-  if (fltPrev !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[2]) !== 0 || Number(r.rowData[3]) !== 0 || Number(r.rowData[5]) !== 0); return fltPrev === 'HAS_VALUE' ? hv : !hv; });
-  if (fltCurr !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[8]) !== 0 || Number(r.rowData[9]) !== 0); return fltCurr === 'HAS_VALUE' ? hv : !hv; });
+  if (sym !== 'ALL') rows = rows.filter(r => String(r.rowData[2] || '').split(/[,，]/).map(s => s.trim()).includes(sym));
+  if (fltPrev !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[3]) !== 0 || Number(r.rowData[4]) !== 0 || Number(r.rowData[6]) !== 0); return fltPrev === 'HAS_VALUE' ? hv : !hv; });
+  if (fltCurr !== 'ALL') rows = rows.filter(r => { const hv = (Number(r.rowData[9]) !== 0 || Number(r.rowData[10]) !== 0); return fltCurr === 'HAS_VALUE' ? hv : !hv; });
 
   if (customOp !== 'NONE' && !isNaN(customMin)) {
     rows = rows.filter(r => {
@@ -418,44 +416,44 @@ function renderAdjTable(rowsToRender) {
 
   thead.innerHTML = '<tr>' + (adjInitData.headers || []).map((h, i) => {
     const icon = adjSort.colIndex === i ? (adjSort.order === 'asc' ? ' 🔼' : (adjSort.order === 'desc' ? ' 🔽' : '')) : ' ↕';
-    const grp = i >= 2 && i <= 7 ? 'head-g1 col-g1' : (i >= 8 && i <= 11 ? 'head-g2 col-g2' : (i >= 12 && i <= 18 ? 'head-g3 col-g3' : ''));
+    const grp = i >= 3 && i <= 8 ? 'head-g1 col-g1' : (i >= 9 && i <= 12 ? 'head-g2 col-g2' : (i >= 13 && i <= 18 ? 'head-g3 col-g3' : ''));
     return `<th class="${grp} text-nowrap" style="cursor:pointer;" onclick="handleAdjSortClick(${i})">${h}${icon}</th>`;
   }).join('') + '<th class="text-center text-nowrap">盤點明細</th></tr>';
 
   tbody.innerHTML = '';
   (rowsToRender || []).forEach(r => {
     const tr = document.createElement('tr');
-    if (r.rowData[12]) tr.classList.add('table-warning');
+    if (r.rowData[2]) tr.classList.add('table-warning');
 
     r.rowData.forEach((cellData, i) => {
       const td = document.createElement('td');
       td.style.fontSize = '0.96rem';
-      if (i >= 2 && i <= 7) {
+      if (i >= 3 && i <= 8) {
         td.classList.add('col-g1');
         td.style.backgroundColor = '#f4f8fc';
-      } else if (i >= 8 && i <= 11) {
+      } else if (i >= 9 && i <= 12) {
         td.classList.add('col-g2');
         td.style.backgroundColor = '#f3faf5';
-      } else if (i >= 12 && i <= 18) {
+      } else if (i >= 13 && i <= 18) {
         td.classList.add('col-g3');
         td.style.backgroundColor = '#faf5ff';
       }
 
-      if (i === 2 || i === 9 || i === 16) td.style.fontWeight = '400';
-      if (i === 5 || i === 8 || i === 15) td.style.fontWeight = '700';
+      if (i === 3 || i === 10 || i === 16) td.style.fontWeight = '400';
+      if (i === 6 || i === 9 || i === 15) td.style.fontWeight = '700';
 
-      if (i === 6 || i === 10 || i === 17) {
+      if (i === 7 || i === 11 || i === 17) {
         const num = Number(cellData) || 0;
         td.style.fontWeight = '700';
         td.style.color = num > 0 ? '#dc3545' : (num < 0 ? '#198754' : '#212529');
       }
-      if (i === 7 || i === 11 || i === 18) {
+      if (i === 8 || i === 12 || i === 18) {
         const pct = parseFloat(cellData) || 0;
         td.style.fontWeight = '700';
         td.style.color = pct > 0 ? '#dc3545' : (pct < 0 ? '#198754' : '#212529');
       }
 
-      if (i === 3 || i === 13 || i === 14) {
+      if (i === 4 || i === 13 || i === 14) {
         const inp = document.createElement('input');
         inp.type = 'text';
         inp.className = 'form-control form-control-sm border-primary';
@@ -467,23 +465,23 @@ function renderAdjTable(rowsToRender) {
           inp.style.backgroundColor = '#fff9c4';
           setAdjSaveStatus('⚠️ 有變更未存檔', '#dc3545');
 
-          if (i === 3) {
-            const theory = (Number(r.rowData[2]) || 0) - ((inp.value !== '' && !isNaN(inp.value)) ? Number(inp.value) : 0);
-            const diff = (Number(r.rowData[5]) || 0) - theory;
+          if (i === 4) {
+            const theory = (Number(r.rowData[3]) || 0) - ((inp.value !== '' && !isNaN(inp.value)) ? Number(inp.value) : 0);
+            const diff = (Number(r.rowData[6]) || 0) - theory;
             const pct = theory <= 0 ? diff : diff / theory;
-            r.rowData[4] = theory; r.rowData[6] = diff; r.rowData[7] = (pct * 100).toFixed(2) + '%'; r.rawF = pct;
-            if (tr.children[4]) tr.children[4].innerText = theory;
-            if (tr.children[6]) {
-              tr.children[6].innerText = diff;
-              tr.children[6].style.color = diff > 0 ? '#dc3545' : (diff < 0 ? '#198754' : '#212529');
-            }
+            r.rowData[5] = theory; r.rowData[7] = diff; r.rowData[8] = (pct * 100).toFixed(2) + '%'; r.rawF = pct;
+            if (tr.children[5]) tr.children[5].innerText = theory;
             if (tr.children[7]) {
-              tr.children[7].innerText = r.rowData[7];
-              tr.children[7].style.color = pct > 0 ? '#dc3545' : (pct < 0 ? '#198754' : '#212529');
+              tr.children[7].innerText = diff;
+              tr.children[7].style.color = diff > 0 ? '#dc3545' : (diff < 0 ? '#198754' : '#212529');
+            }
+            if (tr.children[8]) {
+              tr.children[8].innerText = r.rowData[8];
+              tr.children[8].style.color = pct > 0 ? '#dc3545' : (pct < 0 ? '#198754' : '#212529');
             }
           } else if (i === 13) {
-            const adjVal = (inp.value !== '' && !isNaN(inp.value)) ? Number(inp.value) : (Number(r.rowData[8]) || 0);
-            const sapDay = Number(r.rowData[9]) || 0;
+            const adjVal = (inp.value !== '' && !isNaN(inp.value)) ? Number(inp.value) : (Number(r.rowData[9]) || 0);
+            const sapDay = Number(r.rowData[10]) || 0;
             const dDiff = adjVal - sapDay;
             const dPct = sapDay <= 0 ? dDiff : dDiff / sapDay;
             r.rowData[15] = adjVal; r.rowData[17] = dDiff; r.rowData[18] = (dPct * 100).toFixed(2) + '%'; r.rawQ = dPct;
@@ -499,11 +497,11 @@ function renderAdjTable(rowsToRender) {
           }
         };
         inp.onchange = () => {
-          const colLabel = i === 3 ? '當日銷售' : (i === 13 ? '調帳成數字' : 'NOTE');
+          const colLabel = i === 4 ? '當日銷售' : (i === 13 ? '調帳成數字' : 'NOTE');
           recordAdjAudit('修改調帳欄位', `[${r.rowData[0]}] ${r.rowData[1]} — ${colLabel} 改為「${inp.value}」`);
         };
         td.appendChild(inp);
-      } else if (i === 12) {
+      } else if (i === 2) {
         const btn = document.createElement('button');
         const curSym = String(cellData || '').trim();
         btn.className = 'btn btn-sm ' + (curSym ? 'btn-warning text-dark fw-bold' : 'btn-outline-secondary');
@@ -516,7 +514,7 @@ function renderAdjTable(rowsToRender) {
             ? fetchBackend('removeMonthlyAdjMarker', { unitCode, code: r.rowData[0] })
             : fetchBackend('saveMonthlyAdjMarker', { unitCode, code: r.rowData[0], name: r.rowData[1], symbol: nextSym.trim(), note: '', creator: session.id || r.rowData[0] });
           req.then(() => {
-            r.rowData[12] = nextSym.trim();
+            r.rowData[2] = nextSym.trim();
             adjNeedsRefresh = true;
             recordAdjAudit('更新標記', `[${r.rowData[0]}] ${r.rowData[1]} 標記設為「${nextSym.trim() || '無'}」`);
             applyAdjFilters();
