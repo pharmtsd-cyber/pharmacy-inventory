@@ -1684,11 +1684,25 @@ export function pickDrugFromMaster(code, name) {
   const codeEl = document.getElementById('l-drug-code');
   const nameEl = document.getElementById('l-drug-name');
   const searchEl = document.getElementById('l-drug-search');
+  const remarkEl = document.getElementById('l-drug-remark');
   const dd = document.getElementById('l-drug-dropdown');
 
   if (codeEl) codeEl.value = code || '';
   if (nameEl) nameEl.value = name || '';
   if (searchEl) searchEl.value = code ? `${code} - ${name || ''}` : (name || '');
+
+  // 若新增儲位且藥品備註欄尚未輸入，自動帶入同 drug_code 的既有備註
+  const editingCode = (document.getElementById('l-editing-code')?.value || '').trim().toUpperCase();
+  if (!editingCode && remarkEl && !remarkEl.value.trim() && code) {
+    const matchedLoc = hierLocations.find(
+      l => String(l.drug_code || '').trim().toUpperCase() === String(code).trim().toUpperCase() &&
+           String(l.drug_remark || '').trim() !== ''
+    );
+    if (matchedLoc) {
+      remarkEl.value = String(matchedLoc.drug_remark || '').trim();
+    }
+  }
+
   if (dd) dd.style.display = 'none';
 }
 
@@ -1807,9 +1821,19 @@ export async function submitLocEdit() {
     if (existing) Object.assign(existing, locPayload);
     else hierLocations.push(locPayload);
 
+    // 同步前端目前載入中所有相同 drug_code 儲位的藥品備註
+    const targetDrugKey = drugCode.trim().toUpperCase();
+    if (targetDrugKey) {
+      hierLocations.forEach(item => {
+        if (String(item.drug_code || '').trim().toUpperCase() === targetDrugKey) {
+          item.drug_remark = drugRemark;
+        }
+      });
+    }
+
     if (locModalInstance) locModalInstance.hide();
     renderAreasColumn();
-    showToast(`✅ 已直接儲存儲位 ${newLocCode}`);
+    showToast(`✅ 已儲存儲位 ${newLocCode}（同藥品備註已同步）`);
   } catch (err) {
     toggleLoader(false);
     alert('儲存儲位異常：' + err.message);
