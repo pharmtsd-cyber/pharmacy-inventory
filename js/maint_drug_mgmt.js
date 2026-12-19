@@ -713,11 +713,13 @@ function renderHorizontalDateSegmentsTable({
   const blocks = ['TOTAL', ...units];
   const blockTitle = (b) => (b === 'TOTAL' ? '合計' : (UNIT_SHORT_MAP[b] || b));
 
-  // sticky left 欄位寬度與位置：代碼 0px (寬95px)、藥名 95px (寬212px)
   const stickyCodeTh = 'position: sticky; left: 0px; z-index: 8; min-width: 95px; width: 95px; background-color: #1A365D; color: #ffffff;';
   const stickyNameTh = 'position: sticky; left: 95px; z-index: 8; min-width: 212px; width: 212px; background-color: #1A365D; color: #ffffff;';
+  const stickyDetailTh = 'position: sticky; left: 307px; z-index: 8; min-width: 68px; width: 68px; background-color: #1A365D; color: #ffffff;';
+
   const stickyCodeTd = 'position: sticky; left: 0px; z-index: 3; min-width: 95px; width: 95px; background-color: #ffffff;';
   const stickyNameTd = 'position: sticky; left: 95px; z-index: 3; min-width: 212px; width: 212px; background-color: #ffffff;';
+  const stickyDetailTd = 'position: sticky; left: 307px; z-index: 3; min-width: 68px; width: 68px; background-color: #ffffff;';
 
   const topHeaderCells = dates.map((d, idx) => `
     <th id="${jumpPrefix}-hseg-${idx}" class="text-center text-nowrap bg-primary bg-opacity-10 text-primary border-start border-2" colspan="${blocks.length * 3}" style="scroll-margin-top:90px;">
@@ -763,13 +765,13 @@ function renderHorizontalDateSegmentsTable({
     return `
       <tr>
         <td class="text-center fw-bold text-nowrap border-end" style="${stickyCodeTd}">${escapeHtml(item.drug_code)}</td>
-        <td class="border-end border-2" style="${stickyNameTd}">${drugNameCellHtml(item.drug_name)}</td>
-        ${dateCellsHtml}
-        <td class="text-center text-nowrap">
-          <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('${detailMode}', '${escapeHtml(item.drug_code)}')">
-            <i class="bi bi-list-ul"></i> 明細
+        <td class="border-end" style="${stickyNameTd}">${drugNameCellHtml(item.drug_name)}</td>
+        <td class="text-center text-nowrap border-end border-2" style="${stickyDetailTd}">
+          <button type="button" class="btn btn-sm btn-outline-info py-0 px-2 fw-bold" onclick="openSnapshotDetailModal('${detailMode}', '${escapeHtml(item.drug_code)}')">
+            明細
           </button>
         </td>
+        ${dateCellsHtml}
       </tr>`;
   }).join('');
 
@@ -779,9 +781,9 @@ function renderHorizontalDateSegmentsTable({
         <thead class="table-academic-head sticky-top" style="z-index: 6;">
           <tr>
             <th class="text-center align-middle border-end" rowspan="3" style="${stickyCodeTh}">藥品代碼</th>
-            <th class="align-middle border-end border-2" rowspan="3" style="${stickyNameTh}">藥品名稱</th>
+            <th class="align-middle border-end" rowspan="3" style="${stickyNameTh}">藥品名稱</th>
+            <th class="text-center align-middle border-end border-2" rowspan="3" style="${stickyDetailTh}">明細</th>
             ${topHeaderCells}
-            <th class="text-center align-middle" rowspan="3">明細</th>
           </tr>
           <tr>${midHeaderCells}</tr>
           <tr>${subHeaderCells}</tr>
