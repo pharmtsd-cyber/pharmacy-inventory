@@ -2,6 +2,12 @@ import { fetchBackend } from './api.js';
 import { toggleLoader, switchView, showToast } from './ui.js';
 
 const UNIT_ORDER = ['BA', 'BF', 'BE', 'BG'];
+const UNIT_SHORT_MAP = {
+  BA: '門診 (BA)',
+  BF: '住院 (BF)',
+  BE: '急診 (BE)',
+  BG: '調配 (BG)'
+};
 const UNIT_LABEL_MAP = {
   BA: '門診藥局 (BA)',
   BF: '住院藥局 (BF)',
@@ -38,20 +44,13 @@ function calcDiffPctNum(diff, sap) {
   return Math.round((d / Math.abs(s)) * 10000) / 100;
 }
 
-function fmtSignedNum(val) {
-  const n = Number(val) || 0;
-  if (n > 0) return `<span class="text-danger fw-bold">+${n}</span>`;
-  if (n < 0) return `<span class="text-success fw-bold">${n}</span>`;
-  return `<span class="text-dark fw-bold">0</span>`;
-}
-
 function fmtDiffAndPct(diff, sap) {
   const d = Number(diff) || 0;
   const pct = calcDiffPctNum(d, sap);
   const signNum = d > 0 ? `+${d}` : `${d}`;
   const signPct = `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
   const cls = d > 0 ? 'text-danger' : (d < 0 ? 'text-success' : 'text-dark');
-  return `<span class="${cls} fw-bold">${signNum} (${signPct})</span>`;
+  return `<span class="${cls} fw-bold">${signNum} / ${signPct}</span>`;
 }
 
 function escapeHtml(str) {
@@ -61,7 +60,7 @@ function escapeHtml(str) {
 }
 
 function drugNameCellHtml(name) {
-  return `<div class="fw-bold text-dark" style="min-width: 185px; max-width: 240px; white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(name)}</div>`;
+  return `<div class="fw-bold text-dark" style="min-width: 190px; max-width: 240px; white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(name)}</div>`;
 }
 
 export function initDrugMgmtPortal() {
@@ -548,31 +547,50 @@ export function jumpToResultSection(elementId) {
   document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function groupRowsByDrug(rows, actField) {
-  const map = {};
+function buildDrugDateAndUnitMatrix(rows, actField, fallbackDateKey) {
+  const drugMap = {};
   for (const r of rows || []) {
     const code = String(r.drug_code || '').trim();
     if (!code) continue;
-    if (!map[code]) {
-      map[code] = {
+    if (!drugMap[code]) {
+      drugMap[code] = {
         drug_code: code,
         drug_name: r.drug_name || code,
-        byDate: {}
+        cells: {} // key: `${dateKey}__${unitCode}` -> { sap, act, diff, records }
       };
     }
-    const dKey = normalizeExcelDate(r.record_date || '') || r.record_month || 'DEFAULT';
-    if (!map[code].byDate[dKey]) {
-      map[code].byDate[dKey] = { sap: 0, act: 0, diff: 0, records: [] };
+    const dKey = normalizeExcelDate(r.record_date || '') || fallbackDateKey || 'DEFAULT';
+    const uKey = String(r.unit_code || 'UNKNOWN').trim().toUpperCase();
+    const cellKey = `${dKey}__${uKey}`;
+    if (!drugMap[code].cells[cellKey]) {
+      drugMap[code].cells[cellKey] = { sap: 0, act: 0, diff: 0, records: [] };
     }
     const sap = Number(r.sap_qty) || 0;
     const act = Number(r[actField]) || 0;
     const diff = Number(r.diff_qty) || (act - sap);
-    map[code].byDate[dKey].sap += sap;
-    map[code].byDate[dKey].act += act;
-    map[code].byDate[dKey].diff += diff;
-    map[code].byDate[dKey].records.push(r);
+    drugMap[code].cells[cellKey].sap += sap;
+    drugMap[code].cells[cellKey].act += act;
+    drugMap[code].cells[cellKey].diff += diff;
+    drugMap[code].cells[cellKey].records.push(r);
   }
-  return Object.values(map).sort((a, b) => a.drug_code.localeCompare(b.drug_code));
+  return Object.values(drugMap).sort((a, b) => a.drug_code.localeCompare(b.drug_code));
+}
+
+function calcDateStatsForDrug(item, dKey, units) {
+  let totSap = 0, totAct = 0, totDiff = 0;
+  const perUnit = {};
+  for (const u of units) {
+    const c = item.cells[`${dKey}__${u}`];
+    if (c) {
+      perUnit[u] = c;
+      totSap += c.sap;
+      totAct += c.act;
+      totDiff += c.diff;
+    } else {
+      perUnit[u] = null;
+    }
+  }
+  return { totSap, totAct, totDiff, perUnit };
 }
 
 export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
@@ -641,7 +659,7 @@ export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
               <td class="small text-muted text-nowrap">${escapeHtml(r.created_at || '-')}</td>
               <td>快照彙總</td>
               <td><span class="badge bg-light text-dark border">${mode === 'monthly' ? '月盤點' : '每日盤點'}</span></td>
-              <td class="small text-muted">SAP: ${Number(r.sap_qty) || 0} / 實盤: ${Number(r[actField]) || 0}</td>
+              <td class="small text-muted">SAP: ${Number(r.sap_qty) || 0} / 盤點總量: ${Number(r[actField]) || 0}</td>
               <td class="text-end fw-bold">${Number(r[actField]) || 0}</td>
             </tr>`;
         }
@@ -652,7 +670,7 @@ export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
           <div class="card-header bg-light py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <span class="fw-bold text-primary">${escapeHtml(UNIT_LABEL_MAP[u] || u)}</span>
             <span class="small fw-bold">
-              SAP: ${uSap} ｜ 實盤: ${uAct} ｜ 帳差: ${fmtDiffAndPct(uDiff, uSap)}
+              SAP: ${uSap} ｜ 盤點總量: ${uAct} ｜ 帳差 / 帳差%: ${fmtDiffAndPct(uDiff, uSap)}
             </span>
           </div>
           <div class="table-responsive">
@@ -680,8 +698,92 @@ export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
   snapDetailModalInstance.show();
 }
 
+function renderHorizontalDateSegmentsTable({
+  dates,
+  units,
+  drugList,
+  sapColTitle,
+  actColTitle,
+  jumpPrefix,
+  detailMode
+}) {
+  const blocks = ['TOTAL', ...units]; // 每個日期都拼接：合計 + BA/BF/BE/BG
+  const blockTitle = (b) => (b === 'TOTAL' ? '合計' : (UNIT_SHORT_MAP[b] || b));
+
+  const topHeaderCells = dates.map((d, idx) => `
+    <th id="${jumpPrefix}-hseg-${idx}" class="text-center text-nowrap bg-primary bg-opacity-10 text-primary border-start border-2" colspan="${blocks.length * 3}" style="scroll-margin-top:90px;">
+      ${escapeHtml(d)}
+    </th>`).join('');
+
+  const midHeaderCells = dates.map(() => blocks.map(b => `
+    <th class="text-center text-nowrap border-start ${b === 'TOTAL' ? 'bg-dark text-white' : 'bg-light text-dark'}" colspan="3">
+      ${escapeHtml(blockTitle(b))}
+    </th>`).join('')).join('');
+
+  const subHeaderCells = dates.map(() => blocks.map(() => `
+    <th class="text-end small text-nowrap">${escapeHtml(sapColTitle)}</th>
+    <th class="text-end small text-nowrap">${escapeHtml(actColTitle)}</th>
+    <th class="text-end small text-nowrap">帳差 / 帳差%</th>
+  `).join('')).join('');
+
+  const bodyRows = drugList.map(item => {
+    const dateCellsHtml = dates.map(d => {
+      const stats = calcDateStatsForDrug(item, d, units);
+      return blocks.map(b => {
+        if (b === 'TOTAL') {
+          const hasAny = Object.values(stats.perUnit).some(x => x !== null);
+          if (!hasAny) {
+            return '<td class="text-end text-muted bg-light">-</td><td class="text-end text-muted bg-light">-</td><td class="text-end text-muted bg-light">-</td>';
+          }
+          return `
+            <td class="text-end text-nowrap bg-light">${stats.totSap}</td>
+            <td class="text-end fw-bold text-nowrap bg-light">${stats.totAct}</td>
+            <td class="text-end text-nowrap bg-light">${fmtDiffAndPct(stats.totDiff, stats.totSap)}</td>`;
+        }
+        const uObj = stats.perUnit[b];
+        if (!uObj) {
+          return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
+        }
+        return `
+          <td class="text-end text-nowrap">${uObj.sap}</td>
+          <td class="text-end fw-bold text-nowrap">${uObj.act}</td>
+          <td class="text-end text-nowrap">${fmtDiffAndPct(uObj.diff, uObj.sap)}</td>`;
+      }).join('');
+    }).join('');
+
+    return `
+      <tr>
+        <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
+        <td>${drugNameCellHtml(item.drug_name)}</td>
+        ${dateCellsHtml}
+        <td class="text-center text-nowrap">
+          <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('${detailMode}', '${escapeHtml(item.drug_code)}')">
+            <i class="bi bi-list-ul"></i> 明細
+          </button>
+        </td>
+      </tr>`;
+  }).join('');
+
+  return `
+    <div class="table-responsive">
+      <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
+        <thead class="table-academic-head">
+          <tr>
+            <th class="text-center align-middle" rowspan="3">藥品代碼</th>
+            <th class="align-middle" rowspan="3">藥品名稱</th>
+            ${topHeaderCells}
+            <th class="text-center align-middle" rowspan="3">明細</th>
+          </tr>
+          <tr>${midHeaderCells}</tr>
+          <tr>${subHeaderCells}</tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    </div>`;
+}
+
 // =====================================================================
-// 每日盤點結果：依日期分段 + 橫向日期拼接 + 帳差/帳差% 同欄 + 兩行藥名
+// 每日盤點結果
 // =====================================================================
 export function generateDailySnapshotNow() {
   const units = getSelectedUnits('dm-daily');
@@ -704,11 +806,12 @@ export function loadDailySnapshots() {
   const selectedUnits = getSelectedUnits('dm-daily');
   fetchBackend('getDailySnapshotsRange', { units: selectedUnits, startDate, endDate }).then(res => {
     dailySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
-    renderDailyViewMode();
+    renderDailyViewMode(selectedUnits);
   });
 }
 
-export function renderDailyViewMode() {
+export function renderDailyViewMode(selectedUnits = null) {
+  const units = selectedUnits || getSelectedUnits('dm-daily');
   const container = document.getElementById('dm-daily-result-container');
   const jumpBar = document.getElementById('dm-daily-jump-bar');
   const jumpBtns = document.getElementById('dm-daily-jump-btns');
@@ -721,7 +824,7 @@ export function renderDailyViewMode() {
   }
 
   const dates = Array.from(new Set(dailySnapCache.map(r => normalizeExcelDate(r.record_date)).filter(Boolean))).sort();
-  const drugList = groupRowsByDrug(dailySnapCache, 'actual_qty');
+  const drugList = buildDrugDateAndUnitMatrix(dailySnapCache, 'actual_qty');
 
   if (jumpBar && jumpBtns && dates.length) {
     jumpBar.classList.remove('d-none');
@@ -732,49 +835,15 @@ export function renderDailyViewMode() {
       </button>`).join('');
   }
 
-  const theadHtml = `
-    <tr>
-      <th class="text-center align-middle" rowspan="2">藥品代碼</th>
-      <th class="align-middle" rowspan="2">藥品名稱</th>
-      ${dates.map((d, idx) => `<th id="daily-hseg-${idx}" class="text-center text-nowrap bg-primary bg-opacity-10 text-primary" colspan="3" style="scroll-margin-top:90px;">${escapeHtml(d)}</th>`).join('')}
-      <th class="text-center align-middle" rowspan="2">明細</th>
-    </tr>
-    <tr>
-      ${dates.map(() => `
-        <th class="text-end small text-nowrap">SAP數量</th>
-        <th class="text-end small text-nowrap">實際盤點</th>
-        <th class="text-end small text-nowrap">帳差 / 帳差%</th>
-      `).join('')}
-    </tr>`;
-
-  const tbodyHtml = drugList.map(item => `
-    <tr>
-      <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
-      <td>${drugNameCellHtml(item.drug_name)}</td>
-      ${dates.map(d => {
-        const c = item.byDate[d];
-        if (!c) {
-          return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
-        }
-        return `
-          <td class="text-end text-nowrap">${c.sap}</td>
-          <td class="text-end fw-bold text-nowrap">${c.act}</td>
-          <td class="text-end text-nowrap">${fmtDiffAndPct(c.diff, c.sap)}</td>`;
-      }).join('')}
-      <td class="text-center text-nowrap">
-        <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('daily', '${escapeHtml(item.drug_code)}')">
-          <i class="bi bi-list-ul"></i> 明細
-        </button>
-      </td>
-    </tr>`).join('');
-
-  container.innerHTML = `
-    <div class="table-responsive">
-      <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
-        <thead class="table-academic-head">${theadHtml}</thead>
-        <tbody>${tbodyHtml}</tbody>
-      </table>
-    </div>`;
+  container.innerHTML = renderHorizontalDateSegmentsTable({
+    dates,
+    units,
+    drugList,
+    sapColTitle: 'SAP',
+    actColTitle: '盤點總量',
+    jumpPrefix: 'daily',
+    detailMode: 'daily'
+  });
 }
 
 export function exportDailySnapshotsExcel() {
@@ -782,7 +851,7 @@ export function exportDailySnapshotsExcel() {
   const sDate = document.getElementById('dm-daily-start-date')?.value || '';
   const eDate = document.getElementById('dm-daily-end-date')?.value || '';
   const wb = window.XLSX.utils.book_new();
-  const rows = [['盤點日期', '部門', '藥品代碼', '藥品名稱', 'SAP數量', '實際盤點', '帳差', '帳差百分比', '存檔時間']];
+  const rows = [['盤點日期', '部門', '藥品代碼', '藥品名稱', 'SAP', '盤點總量', '帳差', '帳差百分比', '存檔時間']];
   dailySnapCache.forEach(r => rows.push([
     r.record_date, UNIT_LABEL_MAP[r.unit_code] || r.unit_code, r.drug_code, r.drug_name,
     r.sap_qty, r.actual_qty, r.diff_qty, calcDiffPctNum(r.diff_qty, r.sap_qty) + '%', r.created_at || ''
@@ -792,7 +861,7 @@ export function exportDailySnapshotsExcel() {
 }
 
 // =====================================================================
-// 月盤點結果：月份 + 兩天 SAP 日期單/複選 + 橫向日期分段拼接
+// 月盤點結果
 // =====================================================================
 function renderMonthlySapDateChecks(dates = []) {
   const wrap = document.getElementById('dm-monthly-sap-dates-wrap');
@@ -816,7 +885,7 @@ export function onMonthlyFilterChange() {
   fetchBackend('getMonthlySnapshotsRange', { units: selectedUnits, monthStr }).then(res => {
     monthlySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
     renderMonthlySapDateChecks((res && res.success && Array.isArray(res.sapDates)) ? res.sapDates : []);
-    renderMonthlyViewMode();
+    renderMonthlyViewMode(selectedUnits, monthStr);
   });
 }
 
@@ -824,8 +893,9 @@ export function loadMonthlySnapshots() {
   onMonthlyFilterChange();
 }
 
-export function renderMonthlyViewMode() {
-  const mStr = document.getElementById('dm-monthly-month')?.value || '';
+export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
+  const units = selectedUnits || getSelectedUnits('dm-monthly');
+  const mStr = monthStr || document.getElementById('dm-monthly-month')?.value || '';
   const container = document.getElementById('dm-monthly-result-container');
   const jumpBar = document.getElementById('dm-monthly-jump-bar');
   const jumpBtns = document.getElementById('dm-monthly-jump-btns');
@@ -853,7 +923,7 @@ export function renderMonthlyViewMode() {
   }
 
   const dates = checkedDates.length ? checkedDates : [mStr];
-  const drugList = groupRowsByDrug(list, 'total_actual_qty');
+  const drugList = buildDrugDateAndUnitMatrix(list, 'total_actual_qty', mStr);
 
   if (jumpBar && jumpBtns && dates.length) {
     jumpBar.classList.remove('d-none');
@@ -864,49 +934,15 @@ export function renderMonthlyViewMode() {
       </button>`).join('');
   }
 
-  const theadHtml = `
-    <tr>
-      <th class="text-center align-middle" rowspan="2">藥品代碼</th>
-      <th class="align-middle" rowspan="2">藥品名稱</th>
-      ${dates.map((d, idx) => `<th id="monthly-hseg-${idx}" class="text-center text-nowrap bg-primary bg-opacity-10 text-primary" colspan="3" style="scroll-margin-top:90px;">${escapeHtml(d)}</th>`).join('')}
-      <th class="text-center align-middle" rowspan="2">明細</th>
-    </tr>
-    <tr>
-      ${dates.map(() => `
-        <th class="text-end small text-nowrap">月SAP</th>
-        <th class="text-end small text-nowrap">盤點總量</th>
-        <th class="text-end small text-nowrap">帳差 / 帳差%</th>
-      `).join('')}
-    </tr>`;
-
-  const tbodyHtml = drugList.map(item => `
-    <tr>
-      <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
-      <td>${drugNameCellHtml(item.drug_name)}</td>
-      ${dates.map(d => {
-        const c = item.byDate[d];
-        if (!c) {
-          return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
-        }
-        return `
-          <td class="text-end text-nowrap">${c.sap}</td>
-          <td class="text-end fw-bold text-nowrap">${c.act}</td>
-          <td class="text-end text-nowrap">${fmtDiffAndPct(c.diff, c.sap)}</td>`;
-      }).join('')}
-      <td class="text-center text-nowrap">
-        <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('monthly', '${escapeHtml(item.drug_code)}')">
-          <i class="bi bi-list-ul"></i> 明細
-        </button>
-      </td>
-    </tr>`).join('');
-
-  container.innerHTML = `
-    <div class="table-responsive">
-      <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
-        <thead class="table-academic-head">${theadHtml}</thead>
-        <tbody>${tbodyHtml}</tbody>
-      </table>
-    </div>`;
+  container.innerHTML = renderHorizontalDateSegmentsTable({
+    dates,
+    units,
+    drugList,
+    sapColTitle: 'SAP',
+    actColTitle: '盤點總量',
+    jumpPrefix: 'monthly',
+    detailMode: 'monthly'
+  });
 }
 
 export function generateMonthlySnapshotNow() {
@@ -927,7 +963,7 @@ export function exportMonthlySnapshotsExcel() {
   if (!window.XLSX || !monthlySnapCache.length) return alert('無資料可匯出');
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
   const wb = window.XLSX.utils.book_new();
-  const rows = [['單位代碼', '單位名稱', '盤點月份', '藥品代碼', '藥品名稱', '月SAP', '盤點總量', '帳差', '帳差百分比']];
+  const rows = [['單位代碼', '單位名稱', '盤點月份', '藥品代碼', '藥品名稱', 'SAP', '盤點總量', '帳差', '帳差百分比']];
   monthlySnapCache.forEach(r => {
     const sap = Number(r.sap_qty) || 0;
     const act = Number(r.total_actual_qty) || 0;
