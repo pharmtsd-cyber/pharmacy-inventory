@@ -25,6 +25,8 @@ let browseDetailModalInstance = null;
 let snapDetailModalInstance = null;
 let currentBrowseItems = [];
 let currentBrowseMode = 'sap';
+let selectedDailyDrugCode = '';
+let selectedMonthlyDrugCode = '';
 
 function normalizeExcelDate(v) {
   if (!v) return '';
@@ -530,21 +532,112 @@ export function rollbackSapDate(sapType, sapDate, versionId = '') {
 }
 
 // =====================================================================
-// 共用輔助：單位複選、分段跳轉、依單位分段顯示點帳 log 明細
+// 共用輔助：單位顯示/隱藏、藥品模糊搜尋、分段跳轉、依單位分段 Log
 // =====================================================================
-function getSelectedUnits(prefix) {
-  const checked = Array.from(document.querySelectorAll(`.${prefix}-unit-chk:checked`)).map(el => el.value);
-  return checked.length ? checked : [...UNIT_ORDER];
+function getVisibleUnits(prefix) {
+  return Array.from(document.querySelectorAll(`.${prefix}-unit-chk:checked`)).map(el => el.value);
 }
 
 export function toggleAllUnitCheckboxes(prefix, selectAll) {
   document.querySelectorAll(`.${prefix}-unit-chk`).forEach(el => { el.checked = !!selectAll; });
-  if (prefix === 'dm-daily') loadDailySnapshots();
-  else if (prefix === 'dm-monthly') onMonthlyFilterChange();
+  if (prefix === 'dm-daily') renderDailyViewMode();
+  else if (prefix === 'dm-monthly') renderMonthlyViewMode();
 }
 
 export function jumpToResultSection(elementId) {
   document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+export function onSnapshotDrugSearchInput(mode) {
+  const isMonthly = mode === 'monthly';
+  const input = document.getElementById(isMonthly ? 'dm-monthly-drug-search' : 'dm-daily-drug-search');
+  const dd = document.getElementById(isMonthly ? 'dm-monthly-drug-dropdown' : 'dm-daily-drug-dropdown');
+  const kw = String(input?.value || '').trim().toLowerCase();
+
+  if (isMonthly) selectedMonthlyDrugCode = '';
+  else selectedDailyDrugCode = '';
+
+  if (isMonthly) renderMonthlyViewMode();
+  else renderDailyViewMode();
+
+  if (!dd) return;
+  if (!kw) {
+    dd.style.display = 'none';
+    return;
+  }
+
+  const source = isMonthly ? monthlySnapCache : dailySnapCache;
+  const uniqueMap = new Map();
+  for (const r of source || []) {
+    const code = String(r.drug_code || '').trim();
+    if (!code || uniqueMap.has(code)) continue;
+    uniqueMap.set(code, { code, name: r.drug_name || code });
+  }
+
+  const tokens = kw.split(/\s+/).filter(Boolean);
+  const matches = Array.from(uniqueMap.values())
+    .filter(d => tokens.every(t => `${d.code} ${d.name}`.toLowerCase().includes(t)))
+    .sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }))
+    .slice(0, 25);
+
+  if (!matches.length) {
+    dd.innerHTML = '<div class="p-2 small text-muted">查無相符藥品</div>';
+    dd.style.display = 'block';
+    return;
+  }
+
+  window[`__snapDrugDropdown_${mode}`] = matches;
+  dd.innerHTML = matches.map((m, idx) => `
+    <div class="search-dropdown-item p-2 border-bottom" style="cursor:pointer;" onclick="selectSnapshotDrugItem('${mode}', ${idx})">
+      <div class="fw-bold text-primary small">${escapeHtml(m.name)}</div>
+      <div class="small text-muted">藥品代碼：<strong>${escapeHtml(m.code)}</strong></div>
+    </div>`).join('');
+  dd.style.display = 'block';
+}
+
+export function selectSnapshotDrugItem(mode, idx) {
+  const isMonthly = mode === 'monthly';
+  const item = (window[`__snapDrugDropdown_${mode}`] || [])[idx];
+  if (!item) return;
+
+  if (isMonthly) selectedMonthlyDrugCode = item.code;
+  else selectedDailyDrugCode = item.code;
+
+  const input = document.getElementById(isMonthly ? 'dm-monthly-drug-search' : 'dm-daily-drug-search');
+  const dd = document.getElementById(isMonthly ? 'dm-monthly-drug-dropdown' : 'dm-daily-drug-dropdown');
+  if (input) input.value = `${item.name} (${item.code})`;
+  if (dd) dd.style.display = 'none';
+
+  if (isMonthly) renderMonthlyViewMode();
+  else renderDailyViewMode();
+}
+
+export function clearSnapshotDrugSearch(mode) {
+  const isMonthly = mode === 'monthly';
+  if (isMonthly) selectedMonthlyDrugCode = '';
+  else selectedDailyDrugCode = '';
+
+  const input = document.getElementById(isMonthly ? 'dm-monthly-drug-search' : 'dm-daily-drug-search');
+  const dd = document.getElementById(isMonthly ? 'dm-monthly-drug-dropdown' : 'dm-daily-drug-dropdown');
+  if (input) input.value = '';
+  if (dd) dd.style.display = 'none';
+
+  if (isMonthly) renderMonthlyViewMode();
+  else renderDailyViewMode();
+}
+
+function filterRowsByDrugSearch(rows, lockedCode, rawKw) {
+  const locked = String(lockedCode || '').trim().toUpperCase();
+  if (locked) {
+    return (rows || []).filter(r => String(r.drug_code || '').trim().toUpperCase() === locked);
+  }
+  const kw = String(rawKw || '').trim().toLowerCase();
+  if (!kw) return rows || [];
+  const tokens = kw.split(/\s+/).filter(Boolean);
+  return (rows || []).filter(r => {
+    const hay = `${r.drug_code || ''} ${r.drug_name || ''}`.toLowerCase();
+    return tokens.every(t => hay.includes(t));
+  });
 }
 
 function buildDrugDateAndUnitMatrix(rows, actField, fallbackDateKey) {
@@ -579,21 +672,27 @@ function buildDrugDateAndUnitMatrix(rows, actField, fallbackDateKey) {
   );
 }
 
-function calcDateStatsForDrug(item, dKey, units) {
+// 合計永遠依全院四單位彙總，不受 visibleUnits（畫面顯示/隱藏）影響
+function calcDateStatsForDrug(item, dKey, visibleUnits) {
   let totSap = 0, totAct = 0, totDiff = 0;
-  const perUnit = {};
-  for (const u of units) {
+  let hasTotal = false;
+
+  for (const u of UNIT_ORDER) {
     const c = item.cells[`${dKey}__${u}`];
     if (c) {
-      perUnit[u] = c;
+      hasTotal = true;
       totSap += c.sap;
       totAct += c.act;
       totDiff += c.diff;
-    } else {
-      perUnit[u] = null;
     }
   }
-  return { totSap, totAct, totDiff, perUnit };
+
+  const perUnit = {};
+  for (const u of visibleUnits) {
+    perUnit[u] = item.cells[`${dKey}__${u}`] || null;
+  }
+
+  return { hasTotal, totSap, totAct, totDiff, perUnit };
 }
 
 export async function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
@@ -620,7 +719,6 @@ export async function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
   }
   snapDetailModalInstance.show();
 
-  const selectedUnits = mode === 'monthly' ? getSelectedUnits('dm-monthly') : getSelectedUnits('dm-daily');
   const startDate = document.getElementById('dm-daily-start-date')?.value || '';
   const endDate = document.getElementById('dm-daily-end-date')?.value || startDate;
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
@@ -633,16 +731,16 @@ export async function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
       startDate: filterDate || startDate,
       endDate: filterDate || endDate,
       monthStr,
-      units: selectedUnits
+      units: UNIT_ORDER
     });
     if (res && res.success && res.logsByUnit) logsByUnit = res.logsByUnit;
   } catch (e) {
     logsByUnit = {};
   }
 
-  const orderedUnits = [
-    ...UNIT_ORDER.filter(u => selectedUnits.includes(u) || matched.some(m => m.unit_code === u) || (logsByUnit[u]?.length > 0))
-  ];
+  const orderedUnits = UNIT_ORDER.filter(u =>
+    matched.some(m => m.unit_code === u) || (logsByUnit[u]?.length > 0)
+  );
 
   if (subEl) {
     const totalLogs = orderedUnits.reduce((s, u) => s + (logsByUnit[u]?.length || 0), 0);
@@ -745,8 +843,7 @@ function renderHorizontalDateSegmentsTable({
       const stats = calcDateStatsForDrug(item, d, units);
       return blocks.map(b => {
         if (b === 'TOTAL') {
-          const hasAny = Object.values(stats.perUnit).some(x => x !== null);
-          if (!hasAny) {
+          if (!stats.hasTotal) {
             return '<td class="text-end text-muted bg-light">-</td><td class="text-end text-muted bg-light">-</td><td class="text-end text-muted bg-light">-</td>';
           }
           return `
@@ -862,8 +959,8 @@ function buildMatrixFromRenderedTable(containerId) {
 // 每日盤點結果
 // =====================================================================
 export function generateDailySnapshotNow() {
-  const units = getSelectedUnits('dm-daily');
-  const unitCode = units.length === 4 ? 'ALL' : units[0];
+  const units = getVisibleUnits('dm-daily');
+  const unitCode = units.length === 4 ? 'ALL' : (units[0] || 'ALL');
   const dateStr = document.getElementById('dm-daily-end-date')?.value || document.getElementById('dm-daily-start-date')?.value || '';
   if (!dateStr) return alert('請選擇日期');
   toggleLoader(true, '正在結算並存檔每日盤點結果...');
@@ -879,28 +976,31 @@ export function loadDailySnapshots() {
   const startDate = document.getElementById('dm-daily-start-date')?.value || '';
   const endDate = document.getElementById('dm-daily-end-date')?.value || startDate;
   if (!startDate || !endDate) return;
-  const selectedUnits = getSelectedUnits('dm-daily');
-  fetchBackend('getDailySnapshotsRange', { units: selectedUnits, startDate, endDate }).then(res => {
+  fetchBackend('getDailySnapshotsRange', { units: UNIT_ORDER, startDate, endDate }).then(res => {
     dailySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
-    renderDailyViewMode(selectedUnits);
+    renderDailyViewMode();
   });
 }
 
-export function renderDailyViewMode(selectedUnits = null) {
-  const units = selectedUnits || getSelectedUnits('dm-daily');
+export function renderDailyViewMode() {
+  const units = getVisibleUnits('dm-daily');
   const container = document.getElementById('dm-daily-result-container');
   const jumpBar = document.getElementById('dm-daily-jump-bar');
   const jumpBtns = document.getElementById('dm-daily-jump-btns');
   if (!container) return;
 
   if (jumpBar) jumpBar.classList.add('d-none');
-  if (!dailySnapCache.length) {
-    container.innerHTML = '<div class="text-center py-4 text-muted">此日期區間與選定部門尚無每日盤點結果存檔</div>';
+
+  const rawKw = document.getElementById('dm-daily-drug-search')?.value || '';
+  const filteredRows = filterRowsByDrugSearch(dailySnapCache, selectedDailyDrugCode, rawKw);
+
+  if (!filteredRows.length) {
+    container.innerHTML = '<div class="text-center py-4 text-muted">查無符合條件的每日盤點結果</div>';
     return;
   }
 
-  const dates = Array.from(new Set(dailySnapCache.map(r => normalizeExcelDate(r.record_date)).filter(Boolean))).sort();
-  const drugList = buildDrugDateAndUnitMatrix(dailySnapCache, 'actual_qty');
+  const dates = Array.from(new Set(filteredRows.map(r => normalizeExcelDate(r.record_date)).filter(Boolean))).sort();
+  const drugList = buildDrugDateAndUnitMatrix(filteredRows, 'actual_qty');
 
   if (jumpBar && jumpBtns && dates.length) {
     jumpBar.classList.remove('d-none');
@@ -955,11 +1055,10 @@ function renderMonthlySapDateChecks(dates = []) {
 export function onMonthlyFilterChange() {
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
   if (!monthStr) return;
-  const selectedUnits = getSelectedUnits('dm-monthly');
-  fetchBackend('getMonthlySnapshotsRange', { units: selectedUnits, monthStr }).then(res => {
+  fetchBackend('getMonthlySnapshotsRange', { units: UNIT_ORDER, monthStr }).then(res => {
     monthlySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
     renderMonthlySapDateChecks((res && res.success && Array.isArray(res.sapDates)) ? res.sapDates : []);
-    renderMonthlyViewMode(selectedUnits, monthStr);
+    renderMonthlyViewMode();
   });
 }
 
@@ -967,9 +1066,9 @@ export function loadMonthlySnapshots() {
   onMonthlyFilterChange();
 }
 
-export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
-  const units = selectedUnits || getSelectedUnits('dm-monthly');
-  const mStr = monthStr || document.getElementById('dm-monthly-month')?.value || '';
+export function renderMonthlyViewMode() {
+  const units = getVisibleUnits('dm-monthly');
+  const mStr = document.getElementById('dm-monthly-month')?.value || '';
   const container = document.getElementById('dm-monthly-result-container');
   const jumpBar = document.getElementById('dm-monthly-jump-bar');
   const jumpBtns = document.getElementById('dm-monthly-jump-btns');
@@ -985,7 +1084,9 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
     return;
   }
 
-  let list = [...monthlySnapCache];
+  const rawKw = document.getElementById('dm-monthly-drug-search')?.value || '';
+  let list = filterRowsByDrugSearch(monthlySnapCache, selectedMonthlyDrugCode, rawKw);
+
   if (hasDateFilter) {
     list = list.filter(r => {
       const rd = normalizeExcelDate(r.record_date || '');
@@ -994,7 +1095,7 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
   }
 
   if (!list.length) {
-    container.innerHTML = '<div class="text-center py-4 text-muted">此月份、SAP 日期與選定單位尚無月盤點結果存檔</div>';
+    container.innerHTML = '<div class="text-center py-4 text-muted">查無符合條件的月盤點結果</div>';
     return;
   }
 
@@ -1035,8 +1136,8 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
 }
 
 export function generateMonthlySnapshotNow() {
-  const units = getSelectedUnits('dm-monthly');
-  const unitCode = units.length === 4 ? 'ALL' : units[0];
+  const units = getVisibleUnits('dm-monthly');
+  const unitCode = units.length === 4 ? 'ALL' : (units[0] || 'ALL');
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
   if (!monthStr) return alert('請選擇月份');
   toggleLoader(true, '正在結算並存檔月盤點結果...');
