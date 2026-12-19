@@ -710,7 +710,7 @@ function renderHorizontalDateSegmentsTable({
   jumpPrefix,
   detailMode
 }) {
-  const blocks = ['TOTAL', ...units]; // 每個日期都拼接：合計 + BA/BF/BE/BG
+  const blocks = ['TOTAL', ...units];
   const blockTitle = (b) => (b === 'TOTAL' ? '合計' : (UNIT_SHORT_MAP[b] || b));
 
   const topHeaderCells = dates.map((d, idx) => `
@@ -768,9 +768,9 @@ function renderHorizontalDateSegmentsTable({
   }).join('');
 
   return `
-    <div class="table-responsive">
+    <div class="table-responsive" style="max-height: 68vh; overflow: auto; position: relative;">
       <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
-        <thead class="table-academic-head">
+        <thead class="table-academic-head sticky-top" style="z-index: 5;">
           <tr>
             <th class="text-center align-middle" rowspan="3">藥品代碼</th>
             <th class="align-middle" rowspan="3">藥品名稱</th>
@@ -783,6 +783,93 @@ function renderHorizontalDateSegmentsTable({
         <tbody>${bodyRows}</tbody>
       </table>
     </div>`;
+}
+
+function buildMatrixFromRenderedTable(containerId) {
+  const table = document.querySelector(`#${containerId} table`);
+  if (!table) return [];
+
+  const headerRows = Array.from(table.querySelectorAll('thead tr'));
+  const bodyRows = Array.from(table.querySelectorAll('tbody tr'));
+  if (!bodyRows.length) return [];
+
+  // 展開 rowspan / colspan 成完整二維網格表頭
+  const grid = [];
+  headerRows.forEach((tr, rIdx) => {
+    if (!grid[rIdx]) grid[rIdx] = [];
+    let cIdx = 0;
+    Array.from(tr.children).forEach(th => {
+      // 排除最後一欄「明細」操作欄
+      const rawText = (th.innerText || '').replace(/\s+/g, ' ').trim();
+      const rowSpan = Number(th.getAttribute('rowspan')) || 1;
+      const colSpan = Number(th.getAttribute('colspan')) || 1;
+
+      while (grid[rIdx][cIdx] !== undefined) cIdx++;
+
+      for (let rr = 0; rr < rowSpan; rr++) {
+        if (!grid[rIdx + rr]) grid[rIdx + rr] = [];
+        for (let cc = 0; cc < colSpan; cc++) {
+          grid[rIdx + rr][cIdx + cc] = { text: rawText, isDetailCol: rawText === '明細' };
+        }
+      }
+      cIdx += colSpan;
+    });
+  });
+
+  const totalCols = Math.max(...grid.map(r => r.length));
+  const keepColIndices = [];
+  const mergedHeaders = [];
+
+  for (let c = 0; c < totalCols; c++) {
+    const parts = [];
+    let isDetail = false;
+    for (let r = 0; r < grid.length; r++) {
+      const cell = grid[r]?.[c];
+      if (!cell) continue;
+      if (cell.isDetailCol) isDetail = true;
+      if (cell.text && parts[parts.length - 1] !== cell.text) {
+        parts.push(cell.text);
+      }
+    }
+    if (!isDetail) {
+      keepColIndices.push(c);
+      mergedHeaders.push(parts.join(' / '));
+    }
+  }
+
+  const dataAoa = bodyRows.map(tr => {
+    const tds = Array.from(tr.children);
+    return keepColIndices.map(cIdx => {
+      const td = tds[cIdx];
+      if (!td) return '';
+      return (td.innerText || '').replace(/\s+/g, ' ').trim();
+    });
+  });
+
+  return [mergedHeaders, ...dataAoa];
+}
+
+export function exportDailySnapshotsExcel() {
+  if (!window.XLSX) return alert('Excel 套件尚未載入完成');
+  const aoa = buildMatrixFromRenderedTable('dm-daily-result-container');
+  if (aoa.length <= 1) return alert('無資料可匯出');
+
+  const sDate = document.getElementById('dm-daily-start-date')?.value || '';
+  const eDate = document.getElementById('dm-daily-end-date')?.value || '';
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '每日盤點結果');
+  window.XLSX.writeFile(wb, `每日盤點結果_${sDate}_${eDate}.xlsx`);
+}
+
+export function exportMonthlySnapshotsExcel() {
+  if (!window.XLSX) return alert('Excel 套件尚未載入完成');
+  const aoa = buildMatrixFromRenderedTable('dm-monthly-result-container');
+  if (aoa.length <= 1) return alert('無資料可匯出');
+
+  const monthStr = document.getElementById('dm-monthly-month')?.value || '';
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '月盤點結果');
+  window.XLSX.writeFile(wb, `月盤點結果_${monthStr}.xlsx`);
 }
 
 // =====================================================================
@@ -847,20 +934,6 @@ export function renderDailyViewMode(selectedUnits = null) {
     jumpPrefix: 'daily',
     detailMode: 'daily'
   });
-}
-
-export function exportDailySnapshotsExcel() {
-  if (!window.XLSX || !dailySnapCache.length) return alert('無資料可匯出');
-  const sDate = document.getElementById('dm-daily-start-date')?.value || '';
-  const eDate = document.getElementById('dm-daily-end-date')?.value || '';
-  const wb = window.XLSX.utils.book_new();
-  const rows = [['盤點日期', '部門', '藥品代碼', '藥品名稱', 'SAP', '盤點總量', '帳差', '帳差百分比', '存檔時間']];
-  dailySnapCache.forEach(r => rows.push([
-    r.record_date, UNIT_LABEL_MAP[r.unit_code] || r.unit_code, r.drug_code, r.drug_name,
-    r.sap_qty, r.actual_qty, r.diff_qty, calcDiffPctNum(r.diff_qty, r.sap_qty) + '%', r.created_at || ''
-  ]));
-  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(rows), '每日盤點結果');
-  window.XLSX.writeFile(wb, `每日盤點結果_${sDate}_${eDate}.xlsx`);
 }
 
 // =====================================================================
@@ -975,24 +1048,6 @@ export function generateMonthlySnapshotNow() {
     showToast(`已成功鎖存 ${res.count} 筆月盤點結果`);
     loadMonthlySnapshots();
   }).catch(err => { toggleLoader(false); alert('存檔異常：' + err.message); });
-}
-
-export function exportMonthlySnapshotsExcel() {
-  if (!window.XLSX || !monthlySnapCache.length) return alert('無資料可匯出');
-  const monthStr = document.getElementById('dm-monthly-month')?.value || '';
-  const wb = window.XLSX.utils.book_new();
-  const rows = [['單位代碼', '單位名稱', '盤點月份', '藥品代碼', '藥品名稱', 'SAP', '盤點總量', '帳差', '帳差百分比']];
-  monthlySnapCache.forEach(r => {
-    const sap = Number(r.sap_qty) || 0;
-    const act = Number(r.total_actual_qty) || 0;
-    const diff = Number(r.diff_qty) || (act - sap);
-    rows.push([
-      r.unit_code, UNIT_LABEL_MAP[r.unit_code] || r.unit_code, r.record_month, r.drug_code, r.drug_name,
-      sap, act, diff, calcDiffPctNum(diff, sap) + '%'
-    ]);
-  });
-  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(rows), '月盤點結果');
-  window.XLSX.writeFile(wb, `月盤點結果_${monthStr}.xlsx`);
 }
 
 // =====================================================================
