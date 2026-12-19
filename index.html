@@ -652,14 +652,6 @@
           <input type="date" id="dm-daily-start-date" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
           <span class="small">至</span>
           <input type="date" id="dm-daily-end-date" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
-
-          <span class="small fw-bold text-secondary ms-2">瀏覽模式：</span>
-          <select id="dm-daily-view-mode" class="form-select form-select-sm border-primary w-auto fw-bold" onchange="renderDailyViewMode()">
-            <option value="by_date" selected>依日期分段</option>
-            <option value="summary">加總</option>
-            <option value="merge_date">日期欄合併</option>
-          </select>
-
           <button type="button" class="btn btn-sm btn-academic fw-bold" onclick="generateDailySnapshotNow()"><i class="bi bi-lock-fill"></i> 結算並存檔結果</button>
         </div>
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportDailySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
@@ -675,7 +667,6 @@
         <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-daily', false)">清除重選</button>
       </div>
 
-      <!-- 依日期分段時的快速跳轉列 -->
       <div id="dm-daily-jump-bar" class="d-none flex-wrap align-items-center gap-1 pt-2 mt-2 border-top small">
         <span class="fw-bold text-primary me-1"><i class="bi bi-signpost-split"></i> 快速跳轉日期：</span>
         <div id="dm-daily-jump-btns" class="d-flex flex-wrap gap-1"></div>
@@ -692,14 +683,6 @@
         <div class="d-flex flex-wrap gap-2 align-items-center">
           <span class="small fw-bold text-secondary">盤點月份：</span>
           <input type="month" id="dm-monthly-month" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="onMonthlyFilterChange()">
-
-          <span class="small fw-bold text-secondary ms-2">瀏覽模式：</span>
-          <select id="dm-monthly-view-mode" class="form-select form-select-sm border-primary w-auto fw-bold" onchange="renderMonthlyViewMode()">
-            <option value="by_date" selected>依日期分段</option>
-            <option value="summary">加總</option>
-            <option value="merge_date">日期欄合併</option>
-          </select>
-
           <button type="button" class="btn btn-sm btn-academic fw-bold" onclick="generateMonthlySnapshotNow()"><i class="bi bi-lock-fill"></i> 結算並存檔結果</button>
         </div>
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportMonthlySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
@@ -720,7 +703,6 @@
         <div id="dm-monthly-sap-dates-wrap" class="d-flex flex-wrap align-items-center gap-2"></div>
       </div>
 
-      <!-- 依日期分段時的快速跳轉列 -->
       <div id="dm-monthly-jump-bar" class="d-none flex-wrap align-items-center gap-1 pt-2 mt-2 border-top small">
         <span class="fw-bold text-primary me-1"><i class="bi bi-signpost-split"></i> 快速跳轉日期：</span>
         <div id="dm-monthly-jump-btns" class="d-flex flex-wrap gap-1"></div>
