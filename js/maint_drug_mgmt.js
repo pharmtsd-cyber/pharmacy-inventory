@@ -596,7 +596,7 @@ function calcDateStatsForDrug(item, dKey, units) {
   return { totSap, totAct, totDiff, perUnit };
 }
 
-export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
+export async function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
   const code = String(drugCode || '').trim();
   const source = mode === 'monthly' ? monthlySnapCache : dailySnapCache;
   const matched = source.filter(r =>
@@ -612,93 +612,96 @@ export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
   if (!bodyEl) return;
 
   if (titleEl) titleEl.innerText = `${drugName} (${code}) — 各單位點帳紀錄明細`;
-  if (subEl) subEl.innerText = filterDate ? `日期：${filterDate} | 共 ${matched.length} 筆單位快照` : `共 ${matched.length} 筆單位快照`;
-
-  if (!matched.length) {
-    bodyEl.innerHTML = '<div class="text-center py-4 text-muted">查無點帳紀錄明細</div>';
-  } else {
-    const byUnit = {};
-    for (const r of matched) {
-      const u = r.unit_code || 'UNKNOWN';
-      if (!byUnit[u]) byUnit[u] = [];
-      byUnit[u].push(r);
-    }
-
-    const orderedUnits = [
-      ...UNIT_ORDER.filter(u => byUnit[u]?.length),
-      ...Object.keys(byUnit).filter(u => !UNIT_ORDER.includes(u))
-    ];
-
-    bodyEl.innerHTML = orderedUnits.map(u => {
-      const uRows = byUnit[u];
-      const uSap = uRows.reduce((s, x) => s + (Number(x.sap_qty) || 0), 0);
-      const uAct = uRows.reduce((s, x) => s + (Number(x[actField]) || 0), 0);
-      const uDiff = uAct - uSap;
-
-      let logRowsHtml = '';
-      for (const r of uRows) {
-        let parsedLogs = [];
-        if (r.detail_json) {
-          try {
-            const p = JSON.parse(r.detail_json);
-            if (Array.isArray(p)) parsedLogs = p;
-          } catch (e) { parsedLogs = []; }
-        }
-
-        if (parsedLogs.length > 0) {
-          logRowsHtml += parsedLogs.map(lg => `
-            <tr>
-              <td class="text-nowrap">${escapeHtml(r.record_date || r.record_month || '-')}</td>
-              <td class="small text-muted text-nowrap">${escapeHtml(lg.time || r.created_at || '-')}</td>
-              <td>${escapeHtml(lg.user || lg.id || '-')}</td>
-              <td><span class="badge bg-light text-dark border">${escapeHtml(lg.type || lg.dispType || '盤點')}</span></td>
-              <td class="small">${escapeHtml(lg.loc || lg.tableId || '-')}</td>
-              <td class="text-end fw-bold">${escapeHtml(lg.qty ?? lg.handQty ?? 0)}</td>
-            </tr>`).join('');
-        } else {
-          logRowsHtml += `
-            <tr>
-              <td class="text-nowrap">${escapeHtml(r.record_date || r.record_month || '-')}</td>
-              <td class="small text-muted text-nowrap">${escapeHtml(r.created_at || '-')}</td>
-              <td>快照彙總</td>
-              <td><span class="badge bg-light text-dark border">${mode === 'monthly' ? '月盤點' : '每日盤點'}</span></td>
-              <td class="small text-muted">SAP: ${Number(r.sap_qty) || 0} / 盤點總量: ${Number(r[actField]) || 0}</td>
-              <td class="text-end fw-bold">${Number(r[actField]) || 0}</td>
-            </tr>`;
-        }
-      }
-
-      return `
-        <div class="card border mb-3 shadow-xs">
-          <div class="card-header bg-light py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <span class="fw-bold text-primary">${escapeHtml(UNIT_LABEL_MAP[u] || u)}</span>
-            <span class="small fw-bold">
-              SAP: ${uSap} ｜ 盤點總量: ${uAct} ｜ 帳差 / 帳差%: ${fmtDiffAndPct(uDiff, uSap)}
-            </span>
-          </div>
-          <div class="table-responsive">
-            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.85rem;">
-              <thead class="table-light">
-                <tr>
-                  <th>日期</th>
-                  <th>時間</th>
-                  <th>人員/來源</th>
-                  <th>類型</th>
-                  <th>儲位/說明</th>
-                  <th class="text-end">數量</th>
-                </tr>
-              </thead>
-              <tbody>${logRowsHtml}</tbody>
-            </table>
-          </div>
-        </div>`;
-    }).join('');
-  }
+  if (subEl) subEl.innerText = '讀取各單位盤點紀錄中...';
+  bodyEl.innerHTML = '<div class="text-center py-4 text-muted">載入各單位明細中...</div>';
 
   if (!snapDetailModalInstance) {
     snapDetailModalInstance = new window.bootstrap.Modal(document.getElementById('dmSnapshotDetailModal'));
   }
   snapDetailModalInstance.show();
+
+  const selectedUnits = mode === 'monthly' ? getSelectedUnits('dm-monthly') : getSelectedUnits('dm-daily');
+  const startDate = document.getElementById('dm-daily-start-date')?.value || '';
+  const endDate = document.getElementById('dm-daily-end-date')?.value || startDate;
+  const monthStr = document.getElementById('dm-monthly-month')?.value || '';
+
+  let logsByUnit = {};
+  try {
+    const res = await fetchBackend('getDrugSnapshotLogs', {
+      mode,
+      drugCode: code,
+      startDate: filterDate || startDate,
+      endDate: filterDate || endDate,
+      monthStr,
+      units: selectedUnits
+    });
+    if (res && res.success && res.logsByUnit) logsByUnit = res.logsByUnit;
+  } catch (e) {
+    logsByUnit = {};
+  }
+
+  const orderedUnits = [
+    ...UNIT_ORDER.filter(u => selectedUnits.includes(u) || matched.some(m => m.unit_code === u) || (logsByUnit[u]?.length > 0))
+  ];
+
+  if (subEl) {
+    const totalLogs = orderedUnits.reduce((s, u) => s + (logsByUnit[u]?.length || 0), 0);
+    subEl.innerText = mode === 'monthly'
+      ? `月份：${monthStr} | 共 ${totalLogs} 筆盤點/調帳紀錄`
+      : `區間：${filterDate || `${startDate} ~ ${endDate}`} | 共 ${totalLogs} 筆盤點紀錄`;
+  }
+
+  if (!orderedUnits.length) {
+    bodyEl.innerHTML = '<div class="text-center py-4 text-muted">查無點帳紀錄明細</div>';
+    return;
+  }
+
+  bodyEl.innerHTML = orderedUnits.map(u => {
+    const uSnaps = matched.filter(x => x.unit_code === u);
+    const uSap = uSnaps.reduce((s, x) => s + (Number(x.sap_qty) || 0), 0);
+    const uAct = uSnaps.reduce((s, x) => s + (Number(x[actField]) || 0), 0);
+    const uDiff = uAct - uSap;
+    const uLogs = logsByUnit[u] || [];
+
+    const rowsHtml = uLogs.length
+      ? uLogs.map(lg => `
+          <tr class="${lg.status === '作廢' ? 'text-muted text-decoration-line-through' : ''}">
+            <td class="text-nowrap">${escapeHtml(lg.date || '-')}</td>
+            <td class="small text-muted text-nowrap">${escapeHtml(lg.time || '-')}</td>
+            <td>${escapeHtml(lg.user || '-')}</td>
+            <td><span class="badge bg-light text-dark border">${escapeHtml(lg.type || '-')}</span></td>
+            <td class="small">${escapeHtml(lg.loc || '-')}</td>
+            <td class="text-end fw-bold">${escapeHtml(lg.qty)}</td>
+            <td class="text-center small">${escapeHtml(lg.status || '成立')}</td>
+          </tr>`).join('')
+      : '<tr><td colspan="7" class="text-center py-3 text-muted small">此單位無原始盤點紀錄</td></tr>';
+
+    return `
+      <div class="card border mb-3 shadow-xs">
+        <div class="card-header bg-light py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span class="fw-bold text-primary">${escapeHtml(UNIT_LABEL_MAP[u] || u)}</span>
+          <span class="small fw-bold">
+            SAP: ${uSap} ｜ 盤點總量: ${uAct} ｜ 帳差 / 帳差%: ${fmtDiffAndPct(uDiff, uSap)}
+          </span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.85rem;">
+            <thead class="table-light">
+              <tr>
+                <th>日期</th>
+                <th>時間</th>
+                <th>人員</th>
+                <th>類型</th>
+                <th>儲位/表</th>
+                <th class="text-end">數量</th>
+                <th class="text-center">狀態</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }).join('');
 }
 
 function renderHorizontalDateSegmentsTable({
