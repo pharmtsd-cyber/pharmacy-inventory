@@ -2,6 +2,7 @@ import { fetchBackend } from './api.js';
 import { toggleLoader, switchView, showToast } from './ui.js';
 
 const UNIT_ORDER = ['BA', 'BF', 'BE', 'BG'];
+const UNIT_SHORT_MAP = { BA: '門診(BA)', BF: '住院(BF)', BE: '急診(BE)', BG: '調配(BG)' };
 const UNIT_LABEL_MAP = {
   BA: '門診藥局 (BA)',
   BF: '住院藥局 (BF)',
@@ -15,8 +16,8 @@ let parsedSapMonthlyRows = [];
 let masterVersionsCache = [];
 let dailySnapCache = [];
 let monthlySnapCache = [];
-let monthlySapDatesCache = [];
 let browseDetailModalInstance = null;
+let snapDetailModalInstance = null;
 let currentBrowseItems = [];
 let currentBrowseMode = 'sap';
 
@@ -175,9 +176,7 @@ export async function browseDrugMasterVersion(versionId, versionNo) {
     try {
       const res = await fetchBackend('getDrugMasterSearchList');
       toggleLoader(false);
-      if (res && res.success && Array.isArray(res.data)) {
-        rows = res.data;
-      }
+      if (res && res.success && Array.isArray(res.data)) rows = res.data;
     } catch (e) {
       toggleLoader(false);
     }
@@ -225,15 +224,13 @@ export function handleMasterFileSelect(event) {
         return;
       }
 
-      const rows = [];
-      const errors = [];
+      const rows = [], errors = [];
       let replacedCount = 0;
 
       for (let i = 1; i < raw.length; i++) {
         const r = raw[i];
         const rawPriceCode = String(r[pIdx] ?? '').trim();
         const rawDrugName = String(r[nIdx] ?? '').trim();
-        const excelRowNo = i + 1;
         if (!rawPriceCode && !rawDrugName) continue;
 
         const rowErrs = [];
@@ -242,8 +239,8 @@ export function handleMasterFileSelect(event) {
         else if (pCode.startsWith('P')) rowErrs.push(`批價代碼「${rawPriceCode}」不可為 P 開頭`);
         if (!rawDrugName) rowErrs.push('藥品學名為空');
 
-        if (rowErrs.length > 0) {
-          errors.push(`第 ${excelRowNo} 列：${rowErrs.join('；')}`);
+        if (rowErrs.length) {
+          errors.push(`第 ${i + 1} 列：${rowErrs.join('；')}`);
         } else {
           let cleanedCode = pCode;
           if (cleanedCode.includes('*') || cleanedCode.includes('+')) {
@@ -259,14 +256,12 @@ export function handleMasterFileSelect(event) {
         }
       }
 
-      if (errors.length > 0) {
-        const shown = errors.slice(0, 30).map(e => `<li>${escapeHtml(e)}</li>`).join('');
-        preview.innerHTML = `<div class="text-danger fw-bold mb-1">❌ 檢核失敗，共發現 ${errors.length} 筆錯誤：</div><ul class="mb-0 ps-3 text-danger" style="max-height: 180px; overflow-y: auto;">${shown}</ul>`;
+      if (errors.length) {
+        preview.innerHTML = `<div class="text-danger fw-bold mb-1">❌ 檢核失敗，共發現 ${errors.length} 筆錯誤：</div><ul class="mb-0 ps-3 text-danger" style="max-height:180px;overflow-y:auto;">${errors.slice(0, 30).map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
         btn.disabled = true;
         return;
       }
-
-      if (rows.length === 0) {
+      if (!rows.length) {
         preview.innerHTML = `<span class="text-danger fw-bold">❌ 檔案中無有效資料列</span>`;
         btn.disabled = true;
         return;
@@ -320,21 +315,17 @@ export function handleSapFileSelectV2(sapType, event) {
       const mIdx = h.indexOf('物料');
       let qIdx = h.indexOf('未限制');
       if (qIdx === -1) qIdx = h.indexOf('數量');
-
       if (mIdx === -1 || qIdx === -1) {
         preview.innerHTML = `<span class="text-danger fw-bold">❌ 欄位格式不符！必須包含「物料」與「未限制」（或「數量」）欄位</span>`;
         btn.disabled = true;
         return;
       }
 
-      const rows = [];
-      const errors = [];
-
+      const rows = [], errors = [];
       for (let i = 1; i < raw.length; i++) {
         const r = raw[i];
         const rawCode = String(r[mIdx] ?? '').trim();
         const rawQty = String(r[qIdx] ?? '').trim();
-        const excelRowNo = i + 1;
         if (!rawCode && !rawQty) continue;
 
         const rowErrs = [];
@@ -346,21 +337,16 @@ export function handleSapFileSelectV2(sapType, event) {
         if (!cleanQtyStr) rowErrs.push('未限制數量為空');
         else if (!/^-?\d+(\.\d+)?$/.test(cleanQtyStr)) rowErrs.push(`未限制數量「${rawQty}」不是有效數字`);
 
-        if (rowErrs.length > 0) {
-          errors.push(`第 ${excelRowNo} 列：${rowErrs.join('；')}`);
-        } else {
-          rows.push({ drug_code: normCode, drug_name: '', qty: parseFloat(cleanQtyStr), unit: '' });
-        }
+        if (rowErrs.length) errors.push(`第 ${i + 1} 列：${rowErrs.join('；')}`);
+        else rows.push({ drug_code: normCode, drug_name: '', qty: parseFloat(cleanQtyStr), unit: '' });
       }
 
-      if (errors.length > 0) {
-        const shown = errors.slice(0, 30).map(e => `<li>${escapeHtml(e)}</li>`).join('');
-        preview.innerHTML = `<div class="text-danger fw-bold mb-1">❌ 檢核失敗，共發現 ${errors.length} 筆錯誤：</div><ul class="mb-0 ps-3 text-danger" style="max-height: 180px; overflow-y: auto;">${shown}</ul>`;
+      if (errors.length) {
+        preview.innerHTML = `<div class="text-danger fw-bold mb-1">❌ 檢核失敗，共發現 ${errors.length} 筆錯誤：</div><ul class="mb-0 ps-3 text-danger" style="max-height:180px;overflow-y:auto;">${errors.slice(0, 30).map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
         btn.disabled = true;
         return;
       }
-
-      if (rows.length === 0) {
+      if (!rows.length) {
         preview.innerHTML = `<span class="text-danger fw-bold">❌ 檔案中無有效資料列</span>`;
         btn.disabled = true;
         return;
@@ -380,23 +366,24 @@ export function handleSapFileSelectV2(sapType, event) {
 export function uploadSapWithConfirm(sapType) {
   const rows = sapType === 'daily' ? parsedSapDailyRows : parsedSapMonthlyRows;
   if (!rows.length) return;
-
-  const dateInput = document.getElementById(`dm-sap-${sapType}-date`);
-  const sapDate = dateInput ? dateInput.value.trim() : '';
+  const sapDate = document.getElementById(`dm-sap-${sapType}-date`)?.value.trim() || '';
   if (!sapDate) return alert('請先選擇「歸屬 SAP 日期」');
 
   const unitSelect = document.getElementById(`dm-sap-${sapType}-unit`);
   const unitCode = unitSelect.value, unitLabel = unitSelect.options[unitSelect.selectedIndex].text;
-
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const crossDayWarn = sapDate !== todayStr ? `\n⚠️ 注意：您選擇的日期（${sapDate}）非今日（${todayStr}）！\n` : '';
 
   if (!confirm(`📋 最終確認：${crossDayWarn}\n• 單位：${unitLabel}\n• 歸屬 SAP 日期：${sapDate}\n• 筆數：${rows.length} 筆\n\n確定上傳並新增版本嗎？`)) return;
 
-  const payloadRows = rows.map(r => ({ ...r, sap_date: sapDate }));
-  toggleLoader(true, `正在上傳 ${payloadRows.length} 筆 SAP...`, true);
-  fetchBackend('importSapBatch', { unitCode, sapType, rows: JSON.stringify(payloadRows), replaceDate: true }).then(res => {
+  toggleLoader(true, `正在上傳 ${rows.length} 筆 SAP...`, true);
+  fetchBackend('importSapBatch', {
+    unitCode,
+    sapType,
+    rows: JSON.stringify(rows.map(r => ({ ...r, sap_date: sapDate }))),
+    replaceDate: true
+  }).then(res => {
     toggleLoader(false, '', true);
     if (!res || !res.success) return alert('上傳失敗：' + (res?.message || '未知錯誤'));
     showToast(`已成功上傳 ${res.count} 筆至 ${unitLabel}（${sapDate}）`);
@@ -443,7 +430,6 @@ export async function browseSapVersion(sapType, unitCode, sapDate, versionId, ve
     const res = await fetchBackend('getSapVersionDetail', { unitCode, sapType, sapDate, versionId });
     toggleLoader(false);
     if (!res || !res.success) return alert('讀取明細失敗：' + (res?.message || '未知錯誤'));
-
     const rows = res.rows || [];
     const totalQty = rows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
     openBrowseModal({
@@ -467,53 +453,33 @@ export async function browseSapVersion(sapType, unitCode, sapDate, versionId, ve
 function openBrowseModal({ title, mode, summary, rows }) {
   currentBrowseMode = mode;
   currentBrowseItems = rows || [];
-
-  const titleEl = document.getElementById('dm-browse-modal-title');
-  const sumEl = document.getElementById('dm-browse-summary-box');
-  const searchEl = document.getElementById('dm-browse-search');
-  if (titleEl) titleEl.innerText = title;
-  if (searchEl) searchEl.value = '';
-
-  if (sumEl) {
-    sumEl.innerHTML = Object.entries(summary || {}).map(([k, v]) => `
-      <div class="col-6 col-md-4">
-        <div class="border rounded p-2 bg-light h-100">
-          <div class="small text-muted">${escapeHtml(k)}</div>
-          <div class="fw-bold text-dark">${escapeHtml(v)}</div>
-        </div>
+  document.getElementById('dm-browse-modal-title').innerText = title;
+  document.getElementById('dm-browse-search').value = '';
+  document.getElementById('dm-browse-summary-box').innerHTML = Object.entries(summary || {}).map(([k, v]) => `
+    <div class="col-6 col-md-4">
+      <div class="border rounded p-2 bg-light h-100">
+        <div class="small text-muted">${escapeHtml(k)}</div>
+        <div class="fw-bold text-dark">${escapeHtml(v)}</div>
       </div>
-    `).join('');
-  }
-
+    </div>`).join('');
   switchBrowseViewMode('summary');
   renderBrowseDetailTable();
-
-  if (!browseDetailModalInstance) {
-    browseDetailModalInstance = new window.bootstrap.Modal(document.getElementById('dmBrowseDetailModal'));
-  }
+  if (!browseDetailModalInstance) browseDetailModalInstance = new window.bootstrap.Modal(document.getElementById('dmBrowseDetailModal'));
   browseDetailModalInstance.show();
 }
 
 export function switchBrowseViewMode(viewMode) {
-  const sumSection = document.getElementById('dm-browse-summary-section');
-  const detailSection = document.getElementById('dm-browse-detail-section');
+  const isSummary = viewMode === 'summary';
+  document.getElementById('dm-browse-summary-section')?.classList.toggle('d-none', !isSummary);
+  document.getElementById('dm-browse-detail-section')?.classList.toggle('d-none', isSummary);
   const btnSum = document.getElementById('dm-browse-btn-summary');
   const btnDet = document.getElementById('dm-browse-btn-detail');
-
-  const isSummary = viewMode === 'summary';
-  if (sumSection) sumSection.classList.toggle('d-none', !isSummary);
-  if (detailSection) detailSection.classList.toggle('d-none', isSummary);
-
-  if (btnSum) {
-    btnSum.classList.toggle('active', isSummary);
-    btnSum.classList.toggle('btn-primary', isSummary);
-    btnSum.classList.toggle('btn-outline-primary', !isSummary);
-  }
-  if (btnDet) {
-    btnDet.classList.toggle('active', !isSummary);
-    btnDet.classList.toggle('btn-primary', !isSummary);
-    btnDet.classList.toggle('btn-outline-primary', isSummary);
-  }
+  btnSum?.classList.toggle('active', isSummary);
+  btnSum?.classList.toggle('btn-primary', isSummary);
+  btnSum?.classList.toggle('btn-outline-primary', !isSummary);
+  btnDet?.classList.toggle('active', !isSummary);
+  btnDet?.classList.toggle('btn-primary', !isSummary);
+  btnDet?.classList.toggle('btn-outline-primary', isSummary);
 }
 
 export function renderBrowseDetailTable() {
@@ -561,7 +527,7 @@ export function rollbackSapDate(sapType, sapDate, versionId = '') {
 }
 
 // =====================================================================
-// 共用輔助：單位複選 & 分段快速跳轉
+// 單位與日期篩選、分段跳轉、點帳紀錄明細
 // =====================================================================
 function getSelectedUnits(prefix) {
   const checked = Array.from(document.querySelectorAll(`.${prefix}-unit-chk:checked`)).map(el => el.value);
@@ -569,22 +535,94 @@ function getSelectedUnits(prefix) {
 }
 
 export function toggleAllUnitCheckboxes(prefix, selectAll) {
-  document.querySelectorAll(`.${prefix}-unit-chk`).forEach(el => {
-    el.checked = !!selectAll;
-  });
+  document.querySelectorAll(`.${prefix}-unit-chk`).forEach(el => { el.checked = !!selectAll; });
   if (prefix === 'dm-daily') loadDailySnapshots();
   else if (prefix === 'dm-monthly') onMonthlyFilterChange();
 }
 
 export function jumpToResultSection(elementId) {
-  const target = document.getElementById(elementId);
-  if (target) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 依藥品代碼彙總各單位與數值
+function aggregateByDrug(rows, actField) {
+  const map = {};
+  for (const r of rows || []) {
+    const code = String(r.drug_code || '').trim();
+    if (!code) continue;
+    if (!map[code]) {
+      map[code] = {
+        drug_code: code,
+        drug_name: r.drug_name || code,
+        sap_qty: 0,
+        act_qty: 0,
+        diff_qty: 0,
+        byUnit: {},
+        records: []
+      };
+    }
+    const sap = Number(r.sap_qty) || 0;
+    const act = Number(r[actField]) || 0;
+    const diff = Number(r.diff_qty) || (act - sap);
+    map[code].sap_qty += sap;
+    map[code].act_qty += act;
+    map[code].diff_qty += diff;
+
+    const u = r.unit_code || 'UNKNOWN';
+    if (!map[code].byUnit[u]) map[code].byUnit[u] = { sap: 0, act: 0, diff: 0 };
+    map[code].byUnit[u].sap += sap;
+    map[code].byUnit[u].act += act;
+    map[code].byUnit[u].diff += diff;
+    map[code].records.push(r);
   }
+  return Object.values(map).sort((a, b) => a.drug_code.localeCompare(b.drug_code));
+}
+
+export function openSnapshotDetailModal(mode, drugCode, filterDate = '') {
+  const code = String(drugCode || '').trim();
+  const source = mode === 'monthly' ? monthlySnapCache : dailySnapCache;
+  const matched = source.filter(r =>
+    String(r.drug_code || '').trim() === code &&
+    (!filterDate || normalizeExcelDate(r.record_date || '') === normalizeExcelDate(filterDate))
+  );
+
+  const actField = mode === 'monthly' ? 'total_actual_qty' : 'actual_qty';
+  const drugName = matched[0]?.drug_name || code;
+  const titleEl = document.getElementById('dm-snap-detail-title');
+  const subEl = document.getElementById('dm-snap-detail-subtitle');
+  const tbody = document.getElementById('dm-snap-detail-tbody');
+  if (!tbody) return;
+
+  if (titleEl) titleEl.innerText = `${drugName} (${code}) — 點帳紀錄明細`;
+  if (subEl) subEl.innerText = filterDate ? `篩選日期：${filterDate} | 共 ${matched.length} 筆` : `共 ${matched.length} 筆紀錄`;
+
+  if (!matched.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">查無點帳紀錄明細</td></tr>';
+  } else {
+    tbody.innerHTML = matched.map(r => {
+      const sap = Number(r.sap_qty) || 0;
+      const act = Number(r[actField]) || 0;
+      const diff = Number(r.diff_qty) || (act - sap);
+      return `
+        <tr>
+          <td class="text-nowrap">${escapeHtml(UNIT_LABEL_MAP[r.unit_code] || r.unit_code || '-')}</td>
+          <td class="text-center text-nowrap">${escapeHtml(r.record_date || r.record_month || '-')}</td>
+          <td class="text-end">${sap}</td>
+          <td class="text-end fw-bold">${act}</td>
+          <td class="text-end">${fmtSignedNum(diff)}</td>
+          <td class="text-center small text-muted">${escapeHtml(r.created_at || '-')}</td>
+        </tr>`;
+    }).join('');
+  }
+
+  if (!snapDetailModalInstance) {
+    snapDetailModalInstance = new window.bootstrap.Modal(document.getElementById('dmSnapshotDetailModal'));
+  }
+  snapDetailModalInstance.show();
 }
 
 // =====================================================================
-// 每日盤點結果：區間搜尋、部門單/複選、三種瀏覽模式
+// 每日盤點結果（最左邊合計 + 橫向單位/日期 + 明細按鈕）
 // =====================================================================
 export function generateDailySnapshotNow() {
   const units = getSelectedUnits('dm-daily');
@@ -604,12 +642,59 @@ export function loadDailySnapshots() {
   const startDate = document.getElementById('dm-daily-start-date')?.value || '';
   const endDate = document.getElementById('dm-daily-end-date')?.value || startDate;
   if (!startDate || !endDate) return;
-
   const selectedUnits = getSelectedUnits('dm-daily');
   fetchBackend('getDailySnapshotsRange', { units: selectedUnits, startDate, endDate }).then(res => {
     dailySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
     renderDailyViewMode(selectedUnits);
   });
+}
+
+function renderDailyDrugRows(aggList, units, mode, filterDate = '') {
+  const showUnitHorizontal = units.length > 1 && mode !== 'merge_date';
+  return aggList.map(item => `
+    <tr>
+      <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
+      <td class="fw-bold text-nowrap">${escapeHtml(item.drug_name)}</td>
+      <td class="text-end bg-light">${item.sap_qty}</td>
+      <td class="text-end fw-bold bg-light">${item.act_qty}</td>
+      <td class="text-end bg-light">${fmtSignedNum(item.diff_qty)}</td>
+      <td class="text-end bg-light">${fmtSignedPct(item.diff_qty, item.sap_qty)}</td>
+      ${showUnitHorizontal ? units.map(u => {
+        const uObj = item.byUnit[u];
+        if (!uObj) return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
+        return `<td class="text-end">${uObj.sap}</td><td class="text-end fw-bold">${uObj.act}</td><td class="text-end">${fmtSignedNum(uObj.diff)}</td><td class="text-end">${fmtSignedPct(uObj.diff, uObj.sap)}</td>`;
+      }).join('') : ''}
+      <td class="text-center text-nowrap">
+        <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('daily', '${escapeHtml(item.drug_code)}', '${escapeHtml(filterDate)}')">
+          <i class="bi bi-list-ul"></i> 明細
+        </button>
+      </td>
+    </tr>`).join('');
+}
+
+function renderDailyHeader(units, mode) {
+  const showUnitHorizontal = units.length > 1 && mode !== 'merge_date';
+  const unitSpan = showUnitHorizontal ? units.length * 4 : 0;
+  return `
+    <tr>
+      <th class="text-center align-middle" rowspan="2">藥品代碼</th>
+      <th class="align-middle" rowspan="2">藥品名稱</th>
+      <th class="text-center bg-dark text-white" colspan="4">合計</th>
+      ${showUnitHorizontal ? units.map(u => `<th class="text-center text-nowrap" colspan="4">${escapeHtml(UNIT_SHORT_MAP[u] || u)}</th>`).join('') : ''}
+      <th class="text-center align-middle" rowspan="2">明細</th>
+    </tr>
+    <tr>
+      <th class="text-end small bg-light">SAP數量</th>
+      <th class="text-end small bg-light">實際盤點</th>
+      <th class="text-end small bg-light">帳差</th>
+      <th class="text-end small bg-light">帳差百分比</th>
+      ${Array.from({ length: unitSpan / 4 }).map(() => `
+        <th class="text-end small">SAP</th>
+        <th class="text-end small">實盤</th>
+        <th class="text-end small">帳差</th>
+        <th class="text-end small">帳差%</th>
+      `).join('')}
+    </tr>`;
 }
 
 export function renderDailyViewMode(selectedUnits = null) {
@@ -621,160 +706,106 @@ export function renderDailyViewMode(selectedUnits = null) {
   if (!container) return;
 
   if (jumpBar) jumpBar.classList.add('d-none');
-
   if (!dailySnapCache.length) {
     container.innerHTML = '<div class="text-center py-4 text-muted">此日期區間與選定部門尚無每日盤點結果存檔</div>';
     return;
   }
 
-  const showUnitCol = units.length !== 1;
-
   if (viewMode === 'by_date') {
     const dates = Array.from(new Set(dailySnapCache.map(r => r.record_date).filter(Boolean))).sort();
-
-    if (jumpBar && jumpBtns && dates.length > 0) {
+    if (jumpBar && jumpBtns && dates.length) {
       jumpBar.classList.remove('d-none');
       jumpBar.classList.add('d-flex');
       jumpBtns.innerHTML = dates.map((d, idx) => `
         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" onclick="jumpToResultSection('daily-sec-${idx}')">
           ${escapeHtml(d)}
-        </button>
-      `).join('');
+        </button>`).join('');
     }
 
     container.innerHTML = dates.map((d, idx) => {
       const secId = `daily-sec-${idx}`;
-      const dayRows = dailySnapCache.filter(r => r.record_date === d);
-      const colCount = showUnitCol ? 8 : 7;
-
+      const aggList = aggregateByDrug(dailySnapCache.filter(r => r.record_date === d), 'actual_qty');
       return `
-        <div id="${secId}" class="mb-4 border rounded overflow-hidden" style="scroll-margin-top: 80px;">
+        <div id="${secId}" class="mb-4 border rounded overflow-hidden" style="scroll-margin-top:80px;">
           <div class="bg-primary bg-opacity-10 border-bottom px-3 py-2 d-flex justify-content-between align-items-center">
-            <span class="fw-bold text-primary fs-6">
-              <i class="bi bi-calendar3-event me-1"></i>盤點日期：${escapeHtml(d)}（${dayRows.length} 筆）
-            </span>
+            <span class="fw-bold text-primary fs-6"><i class="bi bi-calendar3-event me-1"></i>盤點日期：${escapeHtml(d)}（${aggList.length} 項）</span>
             <a href="#dm-daily-jump-bar" class="small text-decoration-none fw-bold" onclick="event.preventDefault(); jumpToResultSection('dm-daily-jump-bar')">↑ 回到跳轉列</a>
           </div>
           <div class="table-responsive">
-            <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
-              <thead class="table-academic-head">
-                <tr>
-                  <th class="text-center">藥品代碼</th>
-                  <th>藥品名稱 (鎖存快照)</th>
-                  ${showUnitCol ? '<th>部門</th>' : ''}
-                  <th class="text-end">SAP數量</th>
-                  <th class="text-end">實際盤點</th>
-                  <th class="text-end">帳差</th>
-                  <th class="text-end">帳差百分比</th>
-                  <th class="text-center">存檔時間</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${dayRows.length ? dayRows.map(r => `
-                  <tr>
-                    <td class="text-center fw-bold">${escapeHtml(r.drug_code)}</td>
-                    <td class="fw-bold">${escapeHtml(r.drug_name)}</td>
-                    ${showUnitCol ? `<td class="text-nowrap">${escapeHtml(UNIT_LABEL_MAP[r.unit_code] || r.unit_code)}</td>` : ''}
-                    <td class="text-end">${Number(r.sap_qty) || 0}</td>
-                    <td class="text-end fw-bold">${Number(r.actual_qty) || 0}</td>
-                    <td class="text-end">${fmtSignedNum(r.diff_qty)}</td>
-                    <td class="text-end">${fmtSignedPct(r.diff_qty, r.sap_qty)}</td>
-                    <td class="text-center small text-muted">${escapeHtml(r.created_at || '')}</td>
-                  </tr>`).join('') : `<tr><td colspan="${colCount}" class="text-center py-3 text-muted">無資料</td></tr>`}
-              </tbody>
+            <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
+              <thead class="table-academic-head">${renderDailyHeader(units, 'by_date')}</thead>
+              <tbody>${renderDailyDrugRows(aggList, units, 'by_date', d)}</tbody>
             </table>
           </div>
         </div>`;
     }).join('');
   } else if (viewMode === 'summary') {
-    const agg = {};
-    for (const r of dailySnapCache) {
-      const code = r.drug_code;
-      if (!agg[code]) {
-        agg[code] = { drug_code: code, drug_name: r.drug_name, sap_qty: 0, actual_qty: 0, diff_qty: 0, count: 0 };
-      }
-      agg[code].sap_qty += Number(r.sap_qty) || 0;
-      agg[code].actual_qty += Number(r.actual_qty) || 0;
-      agg[code].diff_qty += Number(r.diff_qty) || 0;
-      agg[code].count += 1;
-    }
-
+    const aggList = aggregateByDrug(dailySnapCache, 'actual_qty');
     container.innerHTML = `
       <div class="table-responsive">
-        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
-          <thead class="table-academic-head">
-            <tr>
-              <th class="text-center">藥品代碼</th>
-              <th>藥品名稱 (鎖存快照)</th>
-              <th class="text-center">筆數</th>
-              <th class="text-end">SAP數量</th>
-              <th class="text-end">實際盤點</th>
-              <th class="text-end">帳差</th>
-              <th class="text-end">帳差百分比</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${Object.values(agg).sort((a, b) => a.drug_code.localeCompare(b.drug_code)).map(x => `
-              <tr>
-                <td class="text-center fw-bold">${escapeHtml(x.drug_code)}</td>
-                <td class="fw-bold">${escapeHtml(x.drug_name)}</td>
-                <td class="text-center"><span class="badge bg-light text-dark border">${x.count}</span></td>
-                <td class="text-end">${x.sap_qty}</td>
-                <td class="text-end fw-bold">${x.actual_qty}</td>
-                <td class="text-end">${fmtSignedNum(x.diff_qty)}</td>
-                <td class="text-end">${fmtSignedPct(x.diff_qty, x.sap_qty)}</td>
-              </tr>`).join('')}
-          </tbody>
+        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
+          <thead class="table-academic-head">${renderDailyHeader(units, 'summary')}</thead>
+          <tbody>${renderDailyDrugRows(aggList, units, 'summary')}</tbody>
         </table>
       </div>`;
   } else {
-    // merge_date：多日期拼接欄位
+    // merge_date：最左邊合計，右側多日期橫向拼接欄位
     const dates = Array.from(new Set(dailySnapCache.map(r => r.record_date).filter(Boolean))).sort();
-    const drugMap = {};
+    const totalAgg = aggregateByDrug(dailySnapCache, 'actual_qty');
+    const byDateMap = {};
     for (const r of dailySnapCache) {
-      if (!drugMap[r.drug_code]) drugMap[r.drug_code] = { drug_code: r.drug_code, drug_name: r.drug_name, byDate: {} };
-      if (!drugMap[r.drug_code].byDate[r.record_date]) {
-        drugMap[r.drug_code].byDate[r.record_date] = { sap: 0, act: 0, diff: 0 };
-      }
-      drugMap[r.drug_code].byDate[r.record_date].sap += Number(r.sap_qty) || 0;
-      drugMap[r.drug_code].byDate[r.record_date].act += Number(r.actual_qty) || 0;
-      drugMap[r.drug_code].byDate[r.record_date].diff += Number(r.diff_qty) || 0;
+      const code = r.drug_code;
+      const d = r.record_date;
+      if (!byDateMap[code]) byDateMap[code] = {};
+      if (!byDateMap[code][d]) byDateMap[code][d] = { sap: 0, act: 0, diff: 0 };
+      byDateMap[code][d].sap += Number(r.sap_qty) || 0;
+      byDateMap[code][d].act += Number(r.actual_qty) || 0;
+      byDateMap[code][d].diff += Number(r.diff_qty) || 0;
     }
 
     container.innerHTML = `
       <div class="table-responsive">
-        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
+        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
           <thead class="table-academic-head">
             <tr>
               <th class="text-center align-middle" rowspan="2">藥品代碼</th>
-              <th class="align-middle" rowspan="2">藥品名稱 (鎖存快照)</th>
+              <th class="align-middle" rowspan="2">藥品名稱</th>
+              <th class="text-center bg-dark text-white" colspan="4">區間合計</th>
               ${dates.map(d => `<th class="text-center text-nowrap" colspan="4">${escapeHtml(d)}</th>`).join('')}
+              <th class="text-center align-middle" rowspan="2">明細</th>
             </tr>
             <tr>
+              <th class="text-end small bg-light">SAP數量</th>
+              <th class="text-end small bg-light">實際盤點</th>
+              <th class="text-end small bg-light">帳差</th>
+              <th class="text-end small bg-light">帳差百分比</th>
               ${dates.map(() => `
-                <th class="text-end small">SAP數量</th>
-                <th class="text-end small">實際盤點</th>
+                <th class="text-end small">SAP</th>
+                <th class="text-end small">實盤</th>
                 <th class="text-end small">帳差</th>
-                <th class="text-end small">帳差百分比</th>
+                <th class="text-end small">帳差%</th>
               `).join('')}
             </tr>
           </thead>
           <tbody>
-            ${Object.values(drugMap).sort((a, b) => a.drug_code.localeCompare(b.drug_code)).map(item => `
+            ${totalAgg.map(item => `
               <tr>
                 <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
                 <td class="fw-bold text-nowrap">${escapeHtml(item.drug_name)}</td>
+                <td class="text-end bg-light">${item.sap_qty}</td>
+                <td class="text-end fw-bold bg-light">${item.act_qty}</td>
+                <td class="text-end bg-light">${fmtSignedNum(item.diff_qty)}</td>
+                <td class="text-end bg-light">${fmtSignedPct(item.diff_qty, item.sap_qty)}</td>
                 ${dates.map(d => {
-                  const cell = item.byDate[d];
-                  if (!cell) {
-                    return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
-                  }
-                  return `
-                    <td class="text-end">${cell.sap}</td>
-                    <td class="text-end fw-bold">${cell.act}</td>
-                    <td class="text-end">${fmtSignedNum(cell.diff)}</td>
-                    <td class="text-end">${fmtSignedPct(cell.diff, cell.sap)}</td>`;
+                  const c = byDateMap[item.drug_code]?.[d];
+                  if (!c) return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
+                  return `<td class="text-end">${c.sap}</td><td class="text-end fw-bold">${c.act}</td><td class="text-end">${fmtSignedNum(c.diff)}</td><td class="text-end">${fmtSignedPct(c.diff, c.sap)}</td>`;
                 }).join('')}
+                <td class="text-center text-nowrap">
+                  <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('daily', '${escapeHtml(item.drug_code)}')">
+                    <i class="bi bi-list-ul"></i> 明細
+                  </button>
+                </td>
               </tr>`).join('')}
           </tbody>
         </table>
@@ -797,7 +828,7 @@ export function exportDailySnapshotsExcel() {
 }
 
 // =====================================================================
-// 月盤點結果：月份 + 兩天 SAP 日期單/複選、單位單/複選、三種瀏覽模式
+// 月盤點結果（最左邊合計 + 橫向單位/SAP日期 + 明細按鈕）
 // =====================================================================
 function renderMonthlySapDateChecks(dates = []) {
   const wrap = document.getElementById('dm-monthly-sap-dates-wrap');
@@ -811,25 +842,70 @@ function renderMonthlySapDateChecks(dates = []) {
     <label class="form-check form-check-inline mb-0 small fw-bold">
       <input type="checkbox" class="form-check-input dm-monthly-date-chk" value="${escapeHtml(d)}" checked onchange="renderMonthlyViewMode()">
       <span>SAP日 ${idx + 1} (${escapeHtml(d)})</span>
-    </label>
-  `).join('');
+    </label>`).join('');
 }
 
 export function onMonthlyFilterChange() {
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
   if (!monthStr) return;
   const selectedUnits = getSelectedUnits('dm-monthly');
-
   fetchBackend('getMonthlySnapshotsRange', { units: selectedUnits, monthStr }).then(res => {
     monthlySnapCache = (res && res.success && Array.isArray(res.data)) ? res.data : [];
-    monthlySapDatesCache = (res && res.success && Array.isArray(res.sapDates)) ? res.sapDates : [];
-    renderMonthlySapDateChecks(monthlySapDatesCache);
+    renderMonthlySapDateChecks((res && res.success && Array.isArray(res.sapDates)) ? res.sapDates : []);
     renderMonthlyViewMode(selectedUnits, monthStr);
   });
 }
 
 export function loadMonthlySnapshots() {
   onMonthlyFilterChange();
+}
+
+function renderMonthlyDrugRows(aggList, units, mode, filterDate = '') {
+  const showUnitHorizontal = units.length > 1 && mode !== 'merge_date';
+  return aggList.map(item => `
+    <tr>
+      <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
+      <td class="fw-bold text-nowrap">${escapeHtml(item.drug_name)}</td>
+      <td class="text-end bg-light">${item.sap_qty}</td>
+      <td class="text-end fw-bold bg-light">${item.act_qty}</td>
+      <td class="text-end bg-light">${fmtSignedNum(item.diff_qty)}</td>
+      <td class="text-end bg-light">${fmtSignedPct(item.diff_qty, item.sap_qty)}</td>
+      ${showUnitHorizontal ? units.map(u => {
+        const uObj = item.byUnit[u];
+        if (!uObj) return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
+        return `<td class="text-end">${uObj.sap}</td><td class="text-end fw-bold">${uObj.act}</td><td class="text-end">${fmtSignedNum(uObj.diff)}</td><td class="text-end">${fmtSignedPct(uObj.diff, uObj.sap)}</td>`;
+      }).join('') : ''}
+      <td class="text-center text-nowrap">
+        <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('monthly', '${escapeHtml(item.drug_code)}', '${escapeHtml(filterDate)}')">
+          <i class="bi bi-list-ul"></i> 明細
+        </button>
+      </td>
+    </tr>`).join('');
+}
+
+function renderMonthlyHeader(units, mode) {
+  const showUnitHorizontal = units.length > 1 && mode !== 'merge_date';
+  const unitSpan = showUnitHorizontal ? units.length * 4 : 0;
+  return `
+    <tr>
+      <th class="text-center align-middle" rowspan="2">藥品代碼</th>
+      <th class="align-middle" rowspan="2">藥品名稱</th>
+      <th class="text-center bg-dark text-white" colspan="4">合計</th>
+      ${showUnitHorizontal ? units.map(u => `<th class="text-center text-nowrap" colspan="4">${escapeHtml(UNIT_SHORT_MAP[u] || u)}</th>`).join('') : ''}
+      <th class="text-center align-middle" rowspan="2">明細</th>
+    </tr>
+    <tr>
+      <th class="text-end small bg-light">月SAP</th>
+      <th class="text-end small bg-light">盤點總量</th>
+      <th class="text-end small bg-light">帳差</th>
+      <th class="text-end small bg-light">帳差百分比</th>
+      ${Array.from({ length: unitSpan / 4 }).map(() => `
+        <th class="text-end small">SAP</th>
+        <th class="text-end small">實盤</th>
+        <th class="text-end small">帳差</th>
+        <th class="text-end small">帳差%</th>
+      `).join('')}
+    </tr>`;
 }
 
 export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
@@ -844,8 +920,7 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
   if (jumpBar) jumpBar.classList.add('d-none');
 
   const checkedDates = Array.from(document.querySelectorAll('.dm-monthly-date-chk:checked')).map(el => el.value);
-  const allDateChks = document.querySelectorAll('.dm-monthly-date-chk');
-  const hasDateFilter = allDateChks.length > 0;
+  const hasDateFilter = document.querySelectorAll('.dm-monthly-date-chk').length > 0;
 
   let list = [...monthlySnapCache];
   if (hasDateFilter) {
@@ -863,18 +938,16 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
     return;
   }
 
-  const showUnitCol = units.length !== 1;
   const effectiveDates = checkedDates.length ? checkedDates : [mStr];
 
   if (viewMode === 'by_date') {
-    if (jumpBar && jumpBtns && effectiveDates.length > 0) {
+    if (jumpBar && jumpBtns && effectiveDates.length) {
       jumpBar.classList.remove('d-none');
       jumpBar.classList.add('d-flex');
       jumpBtns.innerHTML = effectiveDates.map((d, idx) => `
         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" onclick="jumpToResultSection('monthly-sec-${idx}')">
           ${escapeHtml(d)}
-        </button>
-      `).join('');
+        </button>`).join('');
     }
 
     container.innerHTML = effectiveDates.map((d, idx) => {
@@ -883,149 +956,89 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
         const rd = normalizeExcelDate(r.record_date || '');
         return rd ? rd === d : idx === 0;
       });
-
+      const aggList = aggregateByDrug(secRows, 'total_actual_qty');
       return `
-        <div id="${secId}" class="mb-4 border rounded overflow-hidden" style="scroll-margin-top: 80px;">
+        <div id="${secId}" class="mb-4 border rounded overflow-hidden" style="scroll-margin-top:80px;">
           <div class="bg-primary bg-opacity-10 border-bottom px-3 py-2 d-flex justify-content-between align-items-center">
-            <span class="fw-bold text-primary fs-6">
-              <i class="bi bi-calendar-month me-1"></i>日期分段：${escapeHtml(d)}（${secRows.length} 筆）
-            </span>
+            <span class="fw-bold text-primary fs-6"><i class="bi bi-calendar-month me-1"></i>日期分段：${escapeHtml(d)}（${aggList.length} 項）</span>
             <a href="#dm-monthly-jump-bar" class="small text-decoration-none fw-bold" onclick="event.preventDefault(); jumpToResultSection('dm-monthly-jump-bar')">↑ 回到跳轉列</a>
           </div>
           <div class="table-responsive">
-            <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
-              <thead class="table-academic-head">
-                <tr>
-                  <th class="text-center">藥品代碼</th>
-                  <th>藥品名稱 (鎖存快照)</th>
-                  ${showUnitCol ? '<th>單位</th>' : ''}
-                  <th class="text-end">月SAP</th>
-                  <th class="text-end">調劑台</th>
-                  <th class="text-end">庫存</th>
-                  <th class="text-end">線上調整</th>
-                  <th class="text-end">盤點總量</th>
-                  <th class="text-end">帳差</th>
-                  <th class="text-end">帳差百分比</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${secRows.map(r => `
-                  <tr>
-                    <td class="text-center fw-bold">${escapeHtml(r.drug_code)}</td>
-                    <td class="fw-bold">${escapeHtml(r.drug_name)}</td>
-                    ${showUnitCol ? `<td class="text-nowrap">${escapeHtml(UNIT_LABEL_MAP[r.unit_code] || r.unit_code)}</td>` : ''}
-                    <td class="text-end">${Number(r.sap_qty) || 0}</td>
-                    <td class="text-end fw-bold">${Number(r.desk_qty) || 0}</td>
-                    <td class="text-end fw-bold">${Number(r.stock_qty) || 0}</td>
-                    <td class="text-end fw-bold">${Number(r.online_qty) || 0}</td>
-                    <td class="text-end fw-bold">${Number(r.total_actual_qty) || 0}</td>
-                    <td class="text-end">${fmtSignedNum(r.diff_qty)}</td>
-                    <td class="text-end">${fmtSignedPct(r.diff_qty, r.sap_qty)}</td>
-                  </tr>`).join('')}
-              </tbody>
+            <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
+              <thead class="table-academic-head">${renderMonthlyHeader(units, 'by_date')}</thead>
+              <tbody>${renderMonthlyDrugRows(aggList, units, 'by_date', d)}</tbody>
             </table>
           </div>
         </div>`;
     }).join('');
   } else if (viewMode === 'summary') {
-    const agg = {};
-    for (const r of list) {
-      const code = r.drug_code;
-      if (!agg[code]) {
-        agg[code] = {
-          drug_code: code, drug_name: r.drug_name,
-          sap_qty: 0, desk_qty: 0, stock_qty: 0, online_qty: 0, total_actual_qty: 0, diff_qty: 0
-        };
-      }
-      agg[code].sap_qty += Number(r.sap_qty) || 0;
-      agg[code].desk_qty += Number(r.desk_qty) || 0;
-      agg[code].stock_qty += Number(r.stock_qty) || 0;
-      agg[code].online_qty += Number(r.online_qty) || 0;
-      agg[code].total_actual_qty += Number(r.total_actual_qty) || 0;
-      agg[code].diff_qty += Number(r.diff_qty) || 0;
-    }
-
+    const aggList = aggregateByDrug(list, 'total_actual_qty');
     container.innerHTML = `
       <div class="table-responsive">
-        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
-          <thead class="table-academic-head">
-            <tr>
-              <th class="text-center">藥品代碼</th>
-              <th>藥品名稱 (鎖存快照)</th>
-              <th class="text-end">月SAP</th>
-              <th class="text-end">調劑台</th>
-              <th class="text-end">庫存</th>
-              <th class="text-end">線上調整</th>
-              <th class="text-end">盤點總量</th>
-              <th class="text-end">帳差</th>
-              <th class="text-end">帳差百分比</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${Object.values(agg).sort((a, b) => a.drug_code.localeCompare(b.drug_code)).map(x => `
-              <tr>
-                <td class="text-center fw-bold">${escapeHtml(x.drug_code)}</td>
-                <td class="fw-bold">${escapeHtml(x.drug_name)}</td>
-                <td class="text-end">${x.sap_qty}</td>
-                <td class="text-end fw-bold">${x.desk_qty}</td>
-                <td class="text-end fw-bold">${x.stock_qty}</td>
-                <td class="text-end fw-bold">${x.online_qty}</td>
-                <td class="text-end fw-bold">${x.total_actual_qty}</td>
-                <td class="text-end">${fmtSignedNum(x.diff_qty)}</td>
-                <td class="text-end">${fmtSignedPct(x.diff_qty, x.sap_qty)}</td>
-              </tr>`).join('')}
-          </tbody>
+        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
+          <thead class="table-academic-head">${renderMonthlyHeader(units, 'summary')}</thead>
+          <tbody>${renderMonthlyDrugRows(aggList, units, 'summary')}</tbody>
         </table>
       </div>`;
   } else {
-    // merge_date：多日期拼接欄位
-    const drugMap = {};
+    // merge_date：最左邊合計，右側多 SAP 日期橫向拼接欄位
+    const totalAgg = aggregateByDrug(list, 'total_actual_qty');
+    const byDateMap = {};
     for (const r of list) {
       const code = r.drug_code;
-      if (!drugMap[code]) drugMap[code] = { drug_code: code, drug_name: r.drug_name, byKey: {} };
-      const rKey = normalizeExcelDate(r.record_date || '') || effectiveDates[0];
-      if (!drugMap[code].byKey[rKey]) {
-        drugMap[code].byKey[rKey] = { sap: 0, act: 0, diff: 0 };
-      }
-      drugMap[code].byKey[rKey].sap += Number(r.sap_qty) || 0;
-      drugMap[code].byKey[rKey].act += Number(r.total_actual_qty) || 0;
-      drugMap[code].byKey[rKey].diff += Number(r.diff_qty) || 0;
+      const d = normalizeExcelDate(r.record_date || '') || effectiveDates[0];
+      if (!byDateMap[code]) byDateMap[code] = {};
+      if (!byDateMap[code][d]) byDateMap[code][d] = { sap: 0, act: 0, diff: 0 };
+      const sap = Number(r.sap_qty) || 0;
+      const act = Number(r.total_actual_qty) || 0;
+      byDateMap[code][d].sap += sap;
+      byDateMap[code][d].act += act;
+      byDateMap[code][d].diff += (Number(r.diff_qty) || (act - sap));
     }
 
     container.innerHTML = `
       <div class="table-responsive">
-        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
+        <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
           <thead class="table-academic-head">
             <tr>
               <th class="text-center align-middle" rowspan="2">藥品代碼</th>
-              <th class="align-middle" rowspan="2">藥品名稱 (鎖存快照)</th>
+              <th class="align-middle" rowspan="2">藥品名稱</th>
+              <th class="text-center bg-dark text-white" colspan="4">合計</th>
               ${effectiveDates.map(d => `<th class="text-center text-nowrap" colspan="4">${escapeHtml(d)}</th>`).join('')}
+              <th class="text-center align-middle" rowspan="2">明細</th>
             </tr>
             <tr>
+              <th class="text-end small bg-light">月SAP</th>
+              <th class="text-end small bg-light">盤點總量</th>
+              <th class="text-end small bg-light">帳差</th>
+              <th class="text-end small bg-light">帳差百分比</th>
               ${effectiveDates.map(() => `
-                <th class="text-end small">月SAP</th>
-                <th class="text-end small">盤點總量</th>
+                <th class="text-end small">SAP</th>
+                <th class="text-end small">實盤</th>
                 <th class="text-end small">帳差</th>
-                <th class="text-end small">帳差百分比</th>
+                <th class="text-end small">帳差%</th>
               `).join('')}
             </tr>
           </thead>
           <tbody>
-            ${Object.values(drugMap).sort((a, b) => a.drug_code.localeCompare(b.drug_code)).map(item => `
+            ${totalAgg.map(item => `
               <tr>
                 <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
                 <td class="fw-bold text-nowrap">${escapeHtml(item.drug_name)}</td>
+                <td class="text-end bg-light">${item.sap_qty}</td>
+                <td class="text-end fw-bold bg-light">${item.act_qty}</td>
+                <td class="text-end bg-light">${fmtSignedNum(item.diff_qty)}</td>
+                <td class="text-end bg-light">${fmtSignedPct(item.diff_qty, item.sap_qty)}</td>
                 ${effectiveDates.map(d => {
-                  const cell = item.byKey[d];
-                  if (!cell) {
-                    return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
-                  }
-                  return `
-                    <td class="text-end">${cell.sap}</td>
-                    <td class="text-end fw-bold">${cell.act}</td>
-                    <td class="text-end">${fmtSignedNum(cell.diff)}</td>
-                    <td class="text-end">${fmtSignedPct(cell.diff, cell.sap)}</td>`;
+                  const c = byDateMap[item.drug_code]?.[d];
+                  if (!c) return '<td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td><td class="text-end text-muted">-</td>';
+                  return `<td class="text-end">${c.sap}</td><td class="text-end fw-bold">${c.act}</td><td class="text-end">${fmtSignedNum(c.diff)}</td><td class="text-end">${fmtSignedPct(c.diff, c.sap)}</td>`;
                 }).join('')}
+                <td class="text-center text-nowrap">
+                  <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('monthly', '${escapeHtml(item.drug_code)}')">
+                    <i class="bi bi-list-ul"></i> 明細
+                  </button>
+                </td>
               </tr>`).join('')}
           </tbody>
         </table>
@@ -1051,11 +1064,16 @@ export function exportMonthlySnapshotsExcel() {
   if (!window.XLSX || !monthlySnapCache.length) return alert('無資料可匯出');
   const monthStr = document.getElementById('dm-monthly-month')?.value || '';
   const wb = window.XLSX.utils.book_new();
-  const rows = [['單位代碼', '單位名稱', '盤點月份', '藥品代碼', '藥品名稱', '月SAP', '調劑台', '庫存', '線上調整', '盤點總量', '帳差', '帳差百分比']];
-  monthlySnapCache.forEach(r => rows.push([
-    r.unit_code, UNIT_LABEL_MAP[r.unit_code] || r.unit_code, r.record_month, r.drug_code, r.drug_name,
-    r.sap_qty, r.desk_qty, r.stock_qty, r.online_qty, r.total_actual_qty, r.diff_qty, calcDiffPctNum(r.diff_qty, r.sap_qty) + '%'
-  ]));
+  const rows = [['單位代碼', '單位名稱', '盤點月份', '藥品代碼', '藥品名稱', '月SAP', '盤點總量', '帳差', '帳差百分比']];
+  monthlySnapCache.forEach(r => {
+    const sap = Number(r.sap_qty) || 0;
+    const act = Number(r.total_actual_qty) || 0;
+    const diff = Number(r.diff_qty) || (act - sap);
+    rows.push([
+      r.unit_code, UNIT_LABEL_MAP[r.unit_code] || r.unit_code, r.record_month, r.drug_code, r.drug_name,
+      sap, act, diff, calcDiffPctNum(diff, sap) + '%'
+    ]);
+  });
   window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(rows), '月盤點結果');
   window.XLSX.writeFile(wb, `月盤點結果_${monthStr}.xlsx`);
 }
@@ -1091,27 +1109,19 @@ export function loadDrugMasterCatalog() {
   fetchBackend('getDrugMasterWithLocations')
     .then(res => {
       toggleLoader(false);
-      if (!res || !res.success) {
-        alert('載入藥品主檔失敗：' + (res?.message || '未知錯誤'));
-        return;
-      }
+      if (!res || !res.success) return alert('載入藥品主檔失敗：' + (res?.message || '未知錯誤'));
       drugMasterCatalogCache = Array.isArray(res.data) ? res.data : [];
       renderDrugMasterCatalog();
     })
-    .catch(err => {
-      toggleLoader(false);
-      alert('載入藥品主檔異常：' + err.message);
-    });
+    .catch(err => { toggleLoader(false); alert('載入藥品主檔異常：' + err.message); });
 }
 
 export function onDrugMasterCatalogSearchInput() {
   const input = document.getElementById('dm-catalog-search');
   const dd = document.getElementById('dm-catalog-dropdown');
-  const rawVal = String(input?.value || '');
-  const kw = rawVal.trim().toLowerCase();
+  const kw = String(input?.value || '').trim().toLowerCase();
   if (selectedCatalogDrugKey) selectedCatalogDrugKey = '';
   renderDrugMasterCatalog();
-
   if (!dd) return;
   if (!kw) { dd.style.display = 'none'; return; }
 
@@ -1133,14 +1143,12 @@ export function onDrugMasterCatalogSearchInput() {
         加P：<strong>${escapeHtml(item.inv_code || '-')}</strong>｜批價：${escapeHtml(item.price_code || '-')}｜
         <span class="badge ${(Number(item.loc_count) || 0) > 0 ? 'bg-success' : 'bg-secondary'}">儲位 ${Number(item.loc_count) || 0}</span>
       </div>
-    </div>
-  `).join('');
+    </div>`).join('');
   dd.style.display = 'block';
 }
 
 export function selectDrugMasterCatalogItem(idx) {
-  const list = window.__dmCatalogDropdownItems || [];
-  const item = list[idx];
+  const item = (window.__dmCatalogDropdownItems || [])[idx];
   if (!item) return;
   const key = String(item.inv_code || item.price_code || '').trim().toUpperCase();
   selectedCatalogDrugKey = key;
@@ -1173,13 +1181,11 @@ export function renderDrugMasterCatalog() {
     const cnt = Number(item.loc_count) || 0;
     if (locFilter === 'HAS_LOC' && cnt === 0) return false;
     if (locFilter === 'NO_LOC' && cnt > 0) return false;
-
     if (selectedCatalogDrugKey) {
       const inv = String(item.inv_code || '').trim().toUpperCase();
       const price = String(item.price_code || '').trim().toUpperCase();
       return inv === selectedCatalogDrugKey || price === selectedCatalogDrugKey;
     }
-
     return matchesFuzzyKeywords(`${item.inv_code || ''} ${item.price_code || ''} ${item.drug_name || ''}`, kw);
   });
 
@@ -1251,7 +1257,7 @@ export function openDrugLocationsModal(catalogIdx) {
           <div class="table-responsive">
             <table class="table table-sm table-hover align-middle mb-0">
               <thead class="table-light">
-                <tr><th style="width: 24%;">區域</th><th style="width: 34%;">盤點表</th><th style="width: 42%;">儲位碼</th></tr>
+                <tr><th style="width:24%;">區域</th><th style="width:34%;">盤點表</th><th style="width:42%;">儲位碼</th></tr>
               </thead>
               <tbody>
                 ${uLocs.map(l => `
@@ -1267,8 +1273,6 @@ export function openDrugLocationsModal(catalogIdx) {
     }).join('');
   }
 
-  if (!drugLocationsModalInstance) {
-    drugLocationsModalInstance = new window.bootstrap.Modal(document.getElementById('drugLocationsModal'));
-  }
+  if (!drugLocationsModalInstance) drugLocationsModalInstance = new window.bootstrap.Modal(document.getElementById('drugLocationsModal'));
   drugLocationsModalInstance.show();
 }
