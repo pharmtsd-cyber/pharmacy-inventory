@@ -657,14 +657,24 @@
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportDailySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
       </div>
 
-      <div class="d-flex flex-wrap align-items-center gap-3 pt-2 border-top small">
-        <span class="fw-bold text-dark">部門篩選（單選/複選）：</span>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BA" checked onchange="loadDailySnapshots()"> 門診 (BA)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BF" checked onchange="loadDailySnapshots()"> 住院 (BF)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BE" checked onchange="loadDailySnapshots()"> 急診 (BE)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BG" checked onchange="loadDailySnapshots()"> 調配 (BG)</label>
-        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-daily', true)">全選</button>
-        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-daily', false)">清除重選</button>
+      <div class="row g-2 align-items-center pt-2 border-top small">
+        <div class="col-md-5 position-relative">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white border-secondary"><i class="bi bi-search"></i></span>
+            <input type="text" id="dm-daily-drug-search" class="form-control border-secondary fw-bold" placeholder="模糊搜尋藥品代碼或藥品名稱..." oninput="onSnapshotDrugSearchInput('daily')" onfocus="onSnapshotDrugSearchInput('daily')" autocomplete="off">
+            <button type="button" class="btn btn-outline-secondary" onclick="clearSnapshotDrugSearch('daily')">清除</button>
+          </div>
+          <div id="dm-daily-drug-dropdown" class="search-dropdown shadow" style="display:none; max-height:260px; overflow-y:auto; z-index:1080;"></div>
+        </div>
+        <div class="col-md-7 d-flex flex-wrap align-items-center gap-3">
+          <span class="fw-bold text-dark">部門篩選（顯示/隱藏）：</span>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BA" checked onchange="renderDailyViewMode()"> 門診 (BA)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BF" checked onchange="renderDailyViewMode()"> 住院 (BF)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BE" checked onchange="renderDailyViewMode()"> 急診 (BE)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BG" checked onchange="renderDailyViewMode()"> 調配 (BG)</label>
+          <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-daily', true)">全選</button>
+          <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-daily', false)">全隱藏</button>
+        </div>
       </div>
 
       <div id="dm-daily-jump-bar" class="d-none flex-wrap align-items-center gap-1 pt-2 mt-2 border-top small">
@@ -688,14 +698,24 @@
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportMonthlySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
       </div>
 
-      <div class="d-flex flex-wrap align-items-center gap-3 pt-2 border-top small">
-        <span class="fw-bold text-dark">單位（單選/複選）：</span>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BA" checked onchange="onMonthlyFilterChange()"> 門診 (BA)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BF" checked onchange="onMonthlyFilterChange()"> 住院 (BF)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BE" checked onchange="onMonthlyFilterChange()"> 急診 (BE)</label>
-        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BG" checked onchange="onMonthlyFilterChange()"> 調配 (BG)</label>
-        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-monthly', true)">全選</button>
-        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-monthly', false)">清除重選</button>
+      <div class="row g-2 align-items-center pt-2 border-top small">
+        <div class="col-md-5 position-relative">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white border-secondary"><i class="bi bi-search"></i></span>
+            <input type="text" id="dm-monthly-drug-search" class="form-control border-secondary fw-bold" placeholder="模糊搜尋藥品代碼或藥品名稱..." oninput="onSnapshotDrugSearchInput('monthly')" onfocus="onSnapshotDrugSearchInput('monthly')" autocomplete="off">
+            <button type="button" class="btn btn-outline-secondary" onclick="clearSnapshotDrugSearch('monthly')">清除</button>
+          </div>
+          <div id="dm-monthly-drug-dropdown" class="search-dropdown shadow" style="display:none; max-height:260px; overflow-y:auto; z-index:1080;"></div>
+        </div>
+        <div class="col-md-7 d-flex flex-wrap align-items-center gap-3">
+          <span class="fw-bold text-dark">單位（顯示/隱藏）：</span>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BA" checked onchange="renderMonthlyViewMode()"> 門診 (BA)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BF" checked onchange="renderMonthlyViewMode()"> 住院 (BF)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BE" checked onchange="renderMonthlyViewMode()"> 急診 (BE)</label>
+          <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BG" checked onchange="renderMonthlyViewMode()"> 調配 (BG)</label>
+          <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-monthly', true)">全選</button>
+          <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-monthly', false)">全隱藏</button>
+        </div>
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2 pt-2 mt-2 border-top small">
