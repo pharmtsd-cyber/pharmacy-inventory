@@ -482,8 +482,9 @@
     </ul>
   </div>
 
+  <!-- 1. 更新藥品主檔 + 批次紀錄 -->
   <div id="dm-tab-master" class="flex-grow-1 overflow-auto px-1 pb-4">
-    <div class="card border-0 shadow-sm p-4 bg-white">
+    <div class="card border-0 shadow-sm p-4 mb-3 bg-white">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <h6 class="fw-bold text-dark mb-0">更新全院共用藥品主檔（全刪全重建）</h6>
         <button type="button" class="btn btn-sm btn-outline-success fw-bold" onclick="downloadExcelTemplate('master')">
@@ -505,8 +506,30 @@
         <i class="bi bi-arrow-repeat"></i> 確認全刪全重建藥品主檔
       </button>
     </div>
+
+    <div class="card border-0 shadow-sm p-3 bg-white">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="fw-bold small text-secondary">藥品主檔更新批次紀錄</div>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 fw-bold" onclick="loadDrugMasterVersions()">重新整理</button>
+      </div>
+      <div class="table-responsive border rounded">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th class="text-nowrap">版本狀態</th>
+              <th class="text-center text-nowrap">藥品筆數</th>
+              <th class="text-center text-nowrap">特殊符號轉換</th>
+              <th class="text-center text-nowrap">更新時間</th>
+              <th class="text-center text-nowrap">操作</th>
+            </tr>
+          </thead>
+          <tbody id="dm-master-versions-tbody"></tbody>
+        </table>
+      </div>
+    </div>
   </div>
 
+  <!-- 2. 上傳每日 SAP -->
   <div id="dm-tab-sap-daily" class="flex-grow-1 overflow-auto px-1 pb-4 d-none">
     <div class="card border-0 shadow-sm p-3 mb-3 bg-white">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -563,6 +586,7 @@
     </div>
   </div>
 
+  <!-- 3. 上傳月 SAP -->
   <div id="dm-tab-sap-monthly" class="flex-grow-1 overflow-auto px-1 pb-4 d-none">
     <div class="card border-0 shadow-sm p-3 mb-3 bg-white">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -619,23 +643,39 @@
     </div>
   </div>
 
+  <!-- 4. 每日盤點結果（區間 + 部門單/複選 + 三種瀏覽模式） -->
   <div id="dm-tab-daily-res" class="flex-grow-1 overflow-auto px-1 pb-4 d-none">
     <div class="card border-0 shadow-sm p-3 mb-2 bg-white">
-      <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center">
+      <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2">
         <div class="d-flex flex-wrap gap-2 align-items-center">
-          <select id="dm-daily-unit" name="dm_daily_unit" class="form-select form-select-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
-            <option value="ALL" selected>全部單位 (分色總表)</option>
-            <option value="BF">住院藥局 (BF)</option>
-            <option value="BA">門診藥局 (BA)</option>
-            <option value="BE">急診藥局 (BE)</option>
-            <option value="BG">調配藥局 (BG)</option>
+          <span class="small fw-bold text-secondary">日期區間：</span>
+          <input type="date" id="dm-daily-start-date" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
+          <span class="small">至</span>
+          <input type="date" id="dm-daily-end-date" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
+
+          <span class="small fw-bold text-secondary ms-2">瀏覽模式：</span>
+          <select id="dm-daily-view-mode" class="form-select form-select-sm border-primary w-auto fw-bold" onchange="renderDailyViewMode()">
+            <option value="by_date" selected>依日期分段</option>
+            <option value="summary">加總</option>
+            <option value="merge_date">日期欄合併</option>
           </select>
-          <input type="date" id="dm-daily-date" name="dm_daily_date" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadDailySnapshots()">
+
           <button type="button" class="btn btn-sm btn-academic fw-bold" onclick="generateDailySnapshotNow()"><i class="bi bi-lock-fill"></i> 結算並存檔結果</button>
         </div>
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportDailySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
       </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-3 pt-2 border-top small">
+        <span class="fw-bold text-dark">部門篩選（單選/複選）：</span>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BA" checked onchange="loadDailySnapshots()"> 門診 (BA)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BF" checked onchange="loadDailySnapshots()"> 住院 (BF)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BE" checked onchange="loadDailySnapshots()"> 急診 (BE)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-daily-unit-chk" value="BG" checked onchange="loadDailySnapshots()"> 調配 (BG)</label>
+        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-daily', true)">全選</button>
+        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-daily', false)">清除重選</button>
+      </div>
     </div>
+
     <div class="table-responsive bg-white border rounded shadow-sm">
       <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
         <thead class="table-academic-head" id="dm-daily-thead"></thead>
@@ -644,23 +684,42 @@
     </div>
   </div>
 
+  <!-- 5. 月盤點結果（月份 + 兩天 SAP 日期單/複選 + 單位單/複選 + 三種瀏覽模式） -->
   <div id="dm-tab-monthly-res" class="flex-grow-1 overflow-auto px-1 pb-4 d-none">
     <div class="card border-0 shadow-sm p-3 mb-2 bg-white">
-      <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center">
+      <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2">
         <div class="d-flex flex-wrap gap-2 align-items-center">
-          <select id="dm-monthly-unit" name="dm_monthly_unit" class="form-select form-select-sm border-secondary w-auto fw-bold" onchange="loadMonthlySnapshots()">
-            <option value="ALL" selected>全部單位 (分色總表)</option>
-            <option value="BF">住院藥局 (BF)</option>
-            <option value="BA">門診藥局 (BA)</option>
-            <option value="BE">急診藥局 (BE)</option>
-            <option value="BG">調配藥局 (BG)</option>
+          <span class="small fw-bold text-secondary">盤點月份：</span>
+          <input type="month" id="dm-monthly-month" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="onMonthlyFilterChange()">
+
+          <span class="small fw-bold text-secondary ms-2">瀏覽模式：</span>
+          <select id="dm-monthly-view-mode" class="form-select form-select-sm border-primary w-auto fw-bold" onchange="renderMonthlyViewMode()">
+            <option value="by_date" selected>依日期分段</option>
+            <option value="summary">加總</option>
+            <option value="merge_date">日期欄合併</option>
           </select>
-          <input type="month" id="dm-monthly-month" name="dm_monthly_month" class="form-control form-control-sm border-secondary w-auto fw-bold" onchange="loadMonthlySnapshots()">
+
           <button type="button" class="btn btn-sm btn-academic fw-bold" onclick="generateMonthlySnapshotNow()"><i class="bi bi-lock-fill"></i> 結算並存檔結果</button>
         </div>
         <button type="button" class="btn btn-sm btn-success fw-bold" onclick="exportMonthlySnapshotsExcel()"><i class="bi bi-file-earmark-excel"></i> 下載 Excel</button>
       </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-3 pt-2 border-top small">
+        <span class="fw-bold text-dark">單位（單選/複選）：</span>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BA" checked onchange="onMonthlyFilterChange()"> 門診 (BA)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BF" checked onchange="onMonthlyFilterChange()"> 住院 (BF)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BE" checked onchange="onMonthlyFilterChange()"> 急診 (BE)</label>
+        <label class="form-check form-check-inline mb-0"><input type="checkbox" class="form-check-input dm-monthly-unit-chk" value="BG" checked onchange="onMonthlyFilterChange()"> 調配 (BG)</label>
+        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleAllUnitCheckboxes('dm-monthly', true)">全選</button>
+        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" onclick="toggleAllUnitCheckboxes('dm-monthly', false)">清除重選</button>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 pt-2 mt-2 border-top small">
+        <span class="fw-bold text-primary">SAP 日期（單選/複選）：</span>
+        <div id="dm-monthly-sap-dates-wrap" class="d-flex flex-wrap align-items-center gap-2"></div>
+      </div>
     </div>
+
     <div class="table-responsive bg-white border rounded shadow-sm">
       <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size: 0.85rem;">
         <thead class="table-academic-head" id="dm-monthly-thead"></thead>
@@ -1381,6 +1440,41 @@
     </div>
   </div>
 </div>
+
+<div class="modal fade" id="dmBrowseDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header bg-academic text-white">
+        <h6 class="modal-title fw-bold" id="dm-browse-modal-title">版本內容瀏覽</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-3">
+        <div class="btn-group mb-3" role="group">
+          <button type="button" id="dm-browse-btn-summary" class="btn btn-sm btn-primary active fw-bold" onclick="switchBrowseViewMode('summary')">摘要瀏覽</button>
+          <button type="button" id="dm-browse-btn-detail" class="btn btn-sm btn-outline-primary fw-bold" onclick="switchBrowseViewMode('detail')">完整明細瀏覽</button>
+        </div>
+
+        <div id="dm-browse-summary-section">
+          <div class="row g-2" id="dm-browse-summary-box"></div>
+        </div>
+
+        <div id="dm-browse-detail-section" class="d-none">
+          <input type="text" id="dm-browse-search" class="form-control form-control-sm border-secondary mb-2" placeholder="搜尋代碼、批價或藥名..." oninput="renderBrowseDetailTable()">
+          <div class="table-responsive border rounded" style="max-height: 55vh; overflow-y: auto;">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light sticky-top" id="dm-browse-thead"></thead>
+              <tbody id="dm-browse-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer bg-light">
+        <button type="button" class="btn btn-secondary fw-bold" data-bs-dismiss="modal">關閉</button>
+      </div>
+    </div>
+  </div>
+</div>
+  
   
 <script type="module" src="./js/main.js"></script>
 </body>
