@@ -906,15 +906,17 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
   const checkedDates = Array.from(document.querySelectorAll('.dm-monthly-date-chk:checked')).map(el => el.value);
   const hasDateFilter = document.querySelectorAll('.dm-monthly-date-chk').length > 0;
 
+  if (hasDateFilter && !checkedDates.length) {
+    container.innerHTML = '<div class="text-center py-4 text-muted">請至少勾選一個 SAP 日期</div>';
+    return;
+  }
+
   let list = [...monthlySnapCache];
   if (hasDateFilter) {
-    if (!checkedDates.length) list = [];
-    else {
-      list = list.filter(r => {
-        const rd = normalizeExcelDate(r.record_date || '');
-        return !rd || checkedDates.includes(rd);
-      });
-    }
+    list = list.filter(r => {
+      const rd = normalizeExcelDate(r.record_date || '');
+      return !rd || checkedDates.includes(rd);
+    });
   }
 
   if (!list.length) {
@@ -923,7 +925,21 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
   }
 
   const dates = checkedDates.length ? checkedDates : [mStr];
-  const drugList = buildDrugDateAndUnitMatrix(list, 'total_actual_qty', mStr);
+
+  // 將每筆月快照展開對應到目標 SAP 日期欄（有 record_date 則用 record_date，否則展開到勾選的 SAP 日期）
+  const expandedRows = [];
+  for (const r of list) {
+    const rd = normalizeExcelDate(r.record_date || '');
+    if (rd) {
+      expandedRows.push({ ...r, record_date: rd });
+    } else {
+      for (const d of dates) {
+        expandedRows.push({ ...r, record_date: d });
+      }
+    }
+  }
+
+  const drugList = buildDrugDateAndUnitMatrix(expandedRows, 'total_actual_qty', dates[0]);
 
   if (jumpBar && jumpBtns && dates.length) {
     jumpBar.classList.remove('d-none');
@@ -944,7 +960,6 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
     detailMode: 'monthly'
   });
 }
-
 export function generateMonthlySnapshotNow() {
   const units = getSelectedUnits('dm-monthly');
   const unitCode = units.length === 4 ? 'ALL' : units[0];
