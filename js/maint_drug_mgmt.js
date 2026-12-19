@@ -60,7 +60,7 @@ function escapeHtml(str) {
 }
 
 function drugNameCellHtml(name) {
-  return `<div class="fw-bold text-dark" style="min-width: 190px; max-width: 240px; white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(name)}</div>`;
+  return `<div class="fw-bold text-dark" style="width: 195px; min-width: 195px; max-width: 195px; white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(name)}</div>`;
 }
 
 export function initDrugMgmtPortal() {
@@ -556,7 +556,7 @@ function buildDrugDateAndUnitMatrix(rows, actField, fallbackDateKey) {
       drugMap[code] = {
         drug_code: code,
         drug_name: r.drug_name || code,
-        cells: {} // key: `${dateKey}__${unitCode}` -> { sap, act, diff, records }
+        cells: {}
       };
     }
     const dKey = normalizeExcelDate(r.record_date || '') || fallbackDateKey || 'DEFAULT';
@@ -713,6 +713,12 @@ function renderHorizontalDateSegmentsTable({
   const blocks = ['TOTAL', ...units];
   const blockTitle = (b) => (b === 'TOTAL' ? '合計' : (UNIT_SHORT_MAP[b] || b));
 
+  // sticky left 欄位寬度與位置：代碼 0px (寬95px)、藥名 95px (寬212px)
+  const stickyCodeTh = 'position: sticky; left: 0px; z-index: 8; min-width: 95px; width: 95px; background-color: #1A365D; color: #ffffff;';
+  const stickyNameTh = 'position: sticky; left: 95px; z-index: 8; min-width: 212px; width: 212px; background-color: #1A365D; color: #ffffff;';
+  const stickyCodeTd = 'position: sticky; left: 0px; z-index: 3; min-width: 95px; width: 95px; background-color: #ffffff;';
+  const stickyNameTd = 'position: sticky; left: 95px; z-index: 3; min-width: 212px; width: 212px; background-color: #ffffff;';
+
   const topHeaderCells = dates.map((d, idx) => `
     <th id="${jumpPrefix}-hseg-${idx}" class="text-center text-nowrap bg-primary bg-opacity-10 text-primary border-start border-2" colspan="${blocks.length * 3}" style="scroll-margin-top:90px;">
       ${escapeHtml(d)}
@@ -756,8 +762,8 @@ function renderHorizontalDateSegmentsTable({
 
     return `
       <tr>
-        <td class="text-center fw-bold text-nowrap">${escapeHtml(item.drug_code)}</td>
-        <td>${drugNameCellHtml(item.drug_name)}</td>
+        <td class="text-center fw-bold text-nowrap border-end" style="${stickyCodeTd}">${escapeHtml(item.drug_code)}</td>
+        <td class="border-end border-2" style="${stickyNameTd}">${drugNameCellHtml(item.drug_name)}</td>
         ${dateCellsHtml}
         <td class="text-center text-nowrap">
           <button type="button" class="btn btn-sm btn-outline-info py-0 fw-bold" onclick="openSnapshotDetailModal('${detailMode}', '${escapeHtml(item.drug_code)}')">
@@ -770,10 +776,10 @@ function renderHorizontalDateSegmentsTable({
   return `
     <div class="table-responsive" style="max-height: 68vh; overflow: auto; position: relative;">
       <table class="table table-bordered table-hover table-sm align-middle mb-0" style="font-size:0.85rem;">
-        <thead class="table-academic-head sticky-top" style="z-index: 5;">
+        <thead class="table-academic-head sticky-top" style="z-index: 6;">
           <tr>
-            <th class="text-center align-middle" rowspan="3">藥品代碼</th>
-            <th class="align-middle" rowspan="3">藥品名稱</th>
+            <th class="text-center align-middle border-end" rowspan="3" style="${stickyCodeTh}">藥品代碼</th>
+            <th class="align-middle border-end border-2" rowspan="3" style="${stickyNameTh}">藥品名稱</th>
             ${topHeaderCells}
             <th class="text-center align-middle" rowspan="3">明細</th>
           </tr>
@@ -793,13 +799,11 @@ function buildMatrixFromRenderedTable(containerId) {
   const bodyRows = Array.from(table.querySelectorAll('tbody tr'));
   if (!bodyRows.length) return [];
 
-  // 展開 rowspan / colspan 成完整二維網格表頭
   const grid = [];
   headerRows.forEach((tr, rIdx) => {
     if (!grid[rIdx]) grid[rIdx] = [];
     let cIdx = 0;
     Array.from(tr.children).forEach(th => {
-      // 排除最後一欄「明細」操作欄
       const rawText = (th.innerText || '').replace(/\s+/g, ' ').trim();
       const rowSpan = Number(th.getAttribute('rowspan')) || 1;
       const colSpan = Number(th.getAttribute('colspan')) || 1;
@@ -847,29 +851,6 @@ function buildMatrixFromRenderedTable(containerId) {
   });
 
   return [mergedHeaders, ...dataAoa];
-}
-
-export function exportDailySnapshotsExcel() {
-  if (!window.XLSX) return alert('Excel 套件尚未載入完成');
-  const aoa = buildMatrixFromRenderedTable('dm-daily-result-container');
-  if (aoa.length <= 1) return alert('無資料可匯出');
-
-  const sDate = document.getElementById('dm-daily-start-date')?.value || '';
-  const eDate = document.getElementById('dm-daily-end-date')?.value || '';
-  const wb = window.XLSX.utils.book_new();
-  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '每日盤點結果');
-  window.XLSX.writeFile(wb, `每日盤點結果_${sDate}_${eDate}.xlsx`);
-}
-
-export function exportMonthlySnapshotsExcel() {
-  if (!window.XLSX) return alert('Excel 套件尚未載入完成');
-  const aoa = buildMatrixFromRenderedTable('dm-monthly-result-container');
-  if (aoa.length <= 1) return alert('無資料可匯出');
-
-  const monthStr = document.getElementById('dm-monthly-month')?.value || '';
-  const wb = window.XLSX.utils.book_new();
-  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '月盤點結果');
-  window.XLSX.writeFile(wb, `月盤點結果_${monthStr}.xlsx`);
 }
 
 // =====================================================================
@@ -934,6 +915,18 @@ export function renderDailyViewMode(selectedUnits = null) {
     jumpPrefix: 'daily',
     detailMode: 'daily'
   });
+}
+
+export function exportDailySnapshotsExcel() {
+  if (!window.XLSX || !dailySnapCache.length) return alert('無資料可匯出');
+  const aoa = buildMatrixFromRenderedTable('dm-daily-result-container');
+  if (aoa.length <= 1) return alert('無資料可匯出');
+
+  const sDate = document.getElementById('dm-daily-start-date')?.value || '';
+  const eDate = document.getElementById('dm-daily-end-date')?.value || '';
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '每日盤點結果');
+  window.XLSX.writeFile(wb, `每日盤點結果_${sDate}_${eDate}.xlsx`);
 }
 
 // =====================================================================
@@ -1002,7 +995,6 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
 
   const dates = checkedDates.length ? checkedDates : [mStr];
 
-  // 將每筆月快照展開對應到目標 SAP 日期欄（有 record_date 則用 record_date，否則展開到勾選的 SAP 日期）
   const expandedRows = [];
   for (const r of list) {
     const rd = normalizeExcelDate(r.record_date || '');
@@ -1036,6 +1028,7 @@ export function renderMonthlyViewMode(selectedUnits = null, monthStr = '') {
     detailMode: 'monthly'
   });
 }
+
 export function generateMonthlySnapshotNow() {
   const units = getSelectedUnits('dm-monthly');
   const unitCode = units.length === 4 ? 'ALL' : units[0];
@@ -1048,6 +1041,17 @@ export function generateMonthlySnapshotNow() {
     showToast(`已成功鎖存 ${res.count} 筆月盤點結果`);
     loadMonthlySnapshots();
   }).catch(err => { toggleLoader(false); alert('存檔異常：' + err.message); });
+}
+
+export function exportMonthlySnapshotsExcel() {
+  if (!window.XLSX || !monthlySnapCache.length) return alert('無資料可匯出');
+  const aoa = buildMatrixFromRenderedTable('dm-monthly-result-container');
+  if (aoa.length <= 1) return alert('無資料可匯出');
+
+  const monthStr = document.getElementById('dm-monthly-month')?.value || '';
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), '月盤點結果');
+  window.XLSX.writeFile(wb, `月盤點結果_${monthStr}.xlsx`);
 }
 
 // =====================================================================
