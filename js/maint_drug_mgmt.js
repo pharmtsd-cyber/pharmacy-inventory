@@ -573,7 +573,10 @@ function buildDrugDateAndUnitMatrix(rows, actField, fallbackDateKey) {
     drugMap[code].cells[cellKey].diff += diff;
     drugMap[code].cells[cellKey].records.push(r);
   }
-  return Object.values(drugMap).sort((a, b) => a.drug_code.localeCompare(b.drug_code));
+
+  return Object.values(drugMap).sort((a, b) =>
+    String(a.drug_code || '').localeCompare(String(b.drug_code || ''), 'en', { numeric: true })
+  );
 }
 
 function calcDateStatsForDrug(item, dKey, units) {
