@@ -1476,6 +1476,40 @@
     </div>
   </div>
 </div>
+
+<div class="modal fade" id="dmSnapshotDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header bg-academic text-white">
+        <div>
+          <h6 class="modal-title fw-bold mb-0" id="dm-snap-detail-title">點帳紀錄明細</h6>
+          <div class="small opacity-75" id="dm-snap-detail-subtitle"></div>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-3">
+        <div class="table-responsive border rounded">
+          <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>單位</th>
+                <th class="text-center">日期/月份</th>
+                <th class="text-end">SAP數量</th>
+                <th class="text-end">盤點數量</th>
+                <th class="text-end">帳差</th>
+                <th class="text-center">存檔時間</th>
+              </tr>
+            </thead>
+            <tbody id="dm-snap-detail-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer bg-light">
+        <button type="button" class="btn btn-secondary fw-bold" data-bs-dismiss="modal">關閉</button>
+      </div>
+    </div>
+  </div>
+</div>
   
   
 <script type="module" src="./js/main.js"></script>
