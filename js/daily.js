@@ -24,6 +24,32 @@ let dailyAutoSyncTimer = null;
 let isDailyFlushing = false;
 let dailySortableInstance = null;
 
+function getItemTrackKey(item) {
+  return String(item?.locUid || item?.loc_uid || item?.locCode || '').trim();
+}
+
+function isItemMatchedInPlan(item, trackList) {
+  const uid = String(item?.locUid || item?.loc_uid || '').trim();
+  const code = String(item?.locCode || '').trim();
+  return (trackList || []).some(k => (uid && k === uid) || (code && k === code));
+}
+
+function getPlanItemRank(item, orderList) {
+  const uid = String(item?.locUid || item?.loc_uid || '').trim();
+  const code = String(item?.locCode || '').trim();
+  const idxUid = uid ? orderList.indexOf(uid) : -1;
+  const idxCode = code ? orderList.indexOf(code) : -1;
+  if (idxUid !== -1 && idxCode !== -1) return Math.min(idxUid, idxCode);
+  return idxUid !== -1 ? idxUid : idxCode;
+}
+
+function isItemHiddenInPlan(item, hiddenSet) {
+  if (!hiddenSet || hiddenSet.size === 0) return false;
+  const uid = String(item?.locUid || item?.loc_uid || '').trim();
+  const code = String(item?.locCode || '').trim();
+  return (uid && hiddenSet.has(uid)) || (code && hiddenSet.has(code));
+}
+
 export function getDailyQueue() {
   try { return JSON.parse(localStorage.getItem('femh_daily_queue')) || []; }
   catch (e) { return []; }
@@ -235,13 +261,23 @@ export function toggleShowHiddenDailyItems() {
   renderDailyItems();
 }
 
-export async function toggleHideDailyItemInPlan(locCode) {
+export async function toggleHideDailyItemInPlan(trackKey) {
   const plan = getActiveCustomPlan();
   if (!plan) return;
+  const matchedItem = dailyItems.find(i => i.locUid === trackKey || i.locCode === trackKey);
+  const canonicalKey = matchedItem ? getItemTrackKey(matchedItem) : trackKey;
+
   const set = new Set(plan.hiddenLocs || []);
-  const willHide = !set.has(locCode);
-  if (willHide) set.add(locCode);
-  else set.delete(locCode);
+  const alreadyHidden = (matchedItem && isItemHiddenInPlan(matchedItem, set)) || set.has(canonicalKey) || set.has(trackKey);
+
+  if (alreadyHidden) {
+    if (matchedItem?.locUid) set.delete(matchedItem.locUid);
+    if (matchedItem?.locCode) set.delete(matchedItem.locCode);
+    set.delete(canonicalKey);
+    set.delete(trackKey);
+  } else {
+    set.add(canonicalKey);
+  }
   plan.hiddenLocs = Array.from(set);
 
   renderDailyPlanControls();
@@ -254,12 +290,12 @@ export async function toggleHideDailyItemInPlan(locCode) {
         userId: session.id,
         plan
       });
-      showToast(willHide ? '已隱藏此品項' : '已取消隱藏此品項');
+      showToast(!alreadyHidden ? '已隱藏此品項' : '已取消隱藏此品項');
     } catch (e) {
       showToast('隱藏設定同步失敗，請稍後再試', 'delete');
     }
   } else {
-    showToast(willHide ? '已暫時隱藏此品項（僅套用於目前畫面）' : '已取消隱藏此品項');
+    showToast(!alreadyHidden ? '已暫時隱藏此品項（僅套用於目前畫面）' : '已取消隱藏此品項');
   }
 }
 
@@ -392,7 +428,15 @@ export async function batchMoveDailyItemsToPlan() {
   const targetPlan = dailyCustomPlans.find(p => p.planId === targetPlanId && p.isOwner);
   if (!targetPlan) return alert('只能移入您自己建立的個人化盤點表');
 
-  const merged = Array.from(new Set([...(targetPlan.locOrder || []), ...Array.from(selectedDailyLocs)]));
+  const selectedTrackKeys = [];
+  dailyItems.forEach(i => {
+    if (selectedDailyLocs.has(i.locCode)) {
+      const k = getItemTrackKey(i);
+      if (k) selectedTrackKeys.push(k);
+    }
+  });
+
+  const merged = Array.from(new Set([...(targetPlan.locOrder || []), ...selectedTrackKeys]));
   toggleLoader(true, `正在將 ${selectedDailyLocs.size} 筆移入「${targetPlan.planName}」...`);
   const res = await fetchBackend('saveDailyCustomPlan', {
     userId: session.id,
@@ -412,8 +456,16 @@ export async function batchRemoveDailyItemsFromPlan() {
   const plan = getActiveCustomPlan();
   if (!plan || !selectedDailyLocs.size) return;
 
-  const nextOrder = (plan.locOrder || []).filter(code => !selectedDailyLocs.has(code));
-  const nextHidden = (plan.hiddenLocs || []).filter(code => !selectedDailyLocs.has(code));
+  const targetItems = dailyItems.filter(i => selectedDailyLocs.has(i.locCode));
+  const removeKeys = new Set();
+  selectedDailyLocs.forEach(code => removeKeys.add(code));
+  targetItems.forEach(i => {
+    if (i.locUid) removeKeys.add(i.locUid);
+    if (i.locCode) removeKeys.add(i.locCode);
+  });
+
+  const nextOrder = (plan.locOrder || []).filter(key => !removeKeys.has(key));
+  const nextHidden = (plan.hiddenLocs || []).filter(key => !removeKeys.has(key));
 
   if (!plan.isOwner) {
     plan.locOrder = nextOrder;
@@ -446,36 +498,42 @@ export function toggleDailySortMode() {
   renderDailyItems();
 }
 
-function applyReorderedLocs(orderedLocCodes) {
+function applyReorderedTrackKeys(orderedKeys) {
   const plan = getActiveCustomPlan();
   if (plan) {
-    const rest = (plan.locOrder || []).filter(c => !orderedLocCodes.includes(c));
-    plan.locOrder = [...orderedLocCodes, ...rest];
+    const rest = (plan.locOrder || []).filter(k => !orderedKeys.includes(k));
+    plan.locOrder = [...orderedKeys, ...rest];
   } else {
-    const posMap = new Map(orderedLocCodes.map((code, idx) => [code, idx + 1]));
-    let nextSeq = orderedLocCodes.length + 1;
+    const posMap = new Map(orderedKeys.map((key, idx) => [key, idx + 1]));
+    let nextSeq = orderedKeys.length + 1;
     dailyItems.forEach(item => {
-      if (posMap.has(item.locCode)) {
+      const k = getItemTrackKey(item);
+      if (posMap.has(k)) {
+        item.sortOrder = posMap.get(k);
+      } else if (posMap.has(item.locCode)) {
         item.sortOrder = posMap.get(item.locCode);
       } else {
         item.sortOrder = nextSeq++;
       }
     });
-    dailyItems.sort((a, b) => (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) || String(a.locCode).localeCompare(String(b.locCode)));
+    dailyItems.sort((a, b) =>
+      (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+      String(a.locCode).localeCompare(String(b.locCode))
+    );
   }
 }
 
-export function moveDailyItemOrder(locCode, direction) {
+export function moveDailyItemOrder(trackKey, direction) {
   const list = getScopedDailyItemsForTab();
-  const idx = list.findIndex(i => i.locCode === locCode);
+  const idx = list.findIndex(i => getItemTrackKey(i) === trackKey || i.locCode === trackKey);
   if (idx === -1) return;
   const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
   if (targetIdx < 0 || targetIdx >= list.length) return;
 
-  const codes = list.map(i => i.locCode);
-  const [moved] = codes.splice(idx, 1);
-  codes.splice(targetIdx, 0, moved);
-  applyReorderedLocs(codes);
+  const keys = list.map(i => getItemTrackKey(i));
+  const [moved] = keys.splice(idx, 1);
+  keys.splice(targetIdx, 0, moved);
+  applyReorderedTrackKeys(keys);
   renderDailyItems();
 }
 
@@ -525,26 +583,75 @@ export async function saveDailyOrderToDb() {
 
 function getOrderedDailyItems() {
   const plan = getActiveCustomPlan();
-  let list = [...dailyItems];
+  const allTodayLocMap = new Map(dailyItems.map(i => [i.locCode, i]));
+  const allTodayUidMap = new Map(dailyItems.filter(i => i.locUid).map(i => [i.locUid, i]));
 
-  if (plan) {
-    const orderList = plan.locOrder || [];
-    const orderSet = new Set(orderList);
-    const hiddenSet = new Set(plan.hiddenLocs || []);
-
-    list = list.filter(i => orderSet.has(i.locCode));
-    if (!showHiddenDailyItems) {
-      list = list.filter(i => !hiddenSet.has(i.locCode));
-    }
-    list.sort((a, b) => {
-      const ia = orderList.indexOf(a.locCode);
-      const ib = orderList.indexOf(b.locCode);
-      return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
-    });
-  } else {
-    list.sort((a, b) => (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) || String(a.locCode).localeCompare(String(b.locCode)));
+  if (!plan) {
+    return [...dailyItems].sort((a, b) =>
+      (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+      String(a.locCode).localeCompare(String(b.locCode))
+    );
   }
-  return list;
+
+  const orderList = plan.locOrder || [];
+  const hiddenSet = new Set(plan.hiddenLocs || []);
+
+  const planItems = orderList.map(key => {
+    const found = allTodayUidMap.get(key) || allTodayLocMap.get(key);
+    if (found) {
+      return {
+        ...found,
+        trackKey: getItemTrackKey(found),
+        isMissingInTodaySap: false
+      };
+    }
+    return {
+      locUid: key.startsWith('LOC_') ? key : '',
+      locCode: key,
+      trackKey: key,
+      tableId: '',
+      tableName: '不在當日 SAP',
+      drugCode: '',
+      drugName: `儲位/SN：${key}（當日 SAP 無）`,
+      isNewSap: false,
+      isMissingInTodaySap: true,
+      hasRecord: false,
+      countedQty: '',
+      status: '未盤',
+      lastQty: '無',
+      lastTime: ''
+    };
+  });
+
+  const appendedNewSapItems = dailyItems
+    .filter(i => i.isNewSap && !isItemMatchedInPlan(i, orderList))
+    .map(i => ({
+      ...i,
+      trackKey: getItemTrackKey(i),
+      isMissingInTodaySap: false
+    }));
+
+  let combined = [...planItems, ...appendedNewSapItems];
+
+  if (!showHiddenDailyItems) {
+    combined = combined.filter(i => !isItemHiddenInPlan(i, hiddenSet));
+  }
+
+  // 既有客製化項目依原順序在前，當日 SAP 新增（isNewSap）自動排在最後面
+  combined.sort((a, b) => {
+    const aNew = a.isNewSap ? 1 : 0;
+    const bNew = b.isNewSap ? 1 : 0;
+    if (aNew !== bNew) return aNew - bNew;
+
+    const ra = getPlanItemRank(a, orderList);
+    const rb = getPlanItemRank(b, orderList);
+    if (ra !== -1 && rb !== -1) return ra - rb;
+    if (ra !== -1) return -1;
+    if (rb !== -1) return 1;
+    return String(a.locCode).localeCompare(String(b.locCode));
+  });
+
+  return combined;
 }
 
 function getScopedDailyItemsForTab() {
@@ -816,15 +923,17 @@ export function renderDailyItems() {
   html += `<div id="daily-sortable-list">`;
 
   items.forEach((item, index) => {
+    const tKey = item.trackKey || getItemTrackKey(item);
     const encodedName = btoa(encodeURIComponent(item.drugName || ''));
     const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
     const isChecked = selectedDailyLocs.has(item.locCode);
-    const isItemHidden = !!activePlan && hiddenSet.has(item.locCode);
+    const isItemHidden = !!activePlan && isItemHiddenInPlan(item, hiddenSet);
     const newSapBadge = item.isNewSap ? `<span class="badge bg-info text-dark shadow-sm">SAP 新增</span>` : '';
+    const missingSapBadge = item.isMissingInTodaySap ? `<span class="badge bg-danger text-white shadow-sm">當日 SAP 無</span>` : '';
     const hiddenBadge = isItemHidden ? `<span class="badge bg-secondary shadow-sm">已隱藏</span>` : '';
 
     const hideToggleBtnHtml = activePlan
-      ? `<button type="button" class="btn btn-sm ${isItemHidden ? 'btn-success' : 'btn-outline-secondary'} py-0 px-2 fw-bold" onclick="toggleHideDailyItemInPlan('${item.locCode}')">
+      ? `<button type="button" class="btn btn-sm ${isItemHidden ? 'btn-success' : 'btn-outline-secondary'} py-0 px-2 fw-bold" onclick="toggleHideDailyItemInPlan('${tKey}')">
            <i class="bi ${isItemHidden ? 'bi-eye' : 'bi-eye-slash'}"></i> ${isItemHidden ? '顯示' : '隱藏'}
          </button>`
       : '';
@@ -832,8 +941,8 @@ export function renderDailyItems() {
     const sortControlsHtml = isDailySortMode
       ? `<div class="d-flex gap-1 ms-auto align-items-center">
            ${hideToggleBtnHtml}
-           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === 0 ? 'disabled' : ''} onclick="moveDailyItemOrder('${item.locCode}', 'up')"><i class="bi bi-arrow-up"></i> 上移</button>
-           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === items.length - 1 ? 'disabled' : ''} onclick="moveDailyItemOrder('${item.locCode}', 'down')"><i class="bi bi-arrow-down"></i> 下移</button>
+           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === 0 ? 'disabled' : ''} onclick="moveDailyItemOrder('${tKey}', 'up')"><i class="bi bi-arrow-up"></i> 上移</button>
+           <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-bold" ${index === items.length - 1 ? 'disabled' : ''} onclick="moveDailyItemOrder('${tKey}', 'down')"><i class="bi bi-arrow-down"></i> 下移</button>
          </div>`
       : (activePlan ? `<div class="d-flex gap-1 ms-auto align-items-center">${hideToggleBtnHtml}</div>` : '');
 
@@ -858,7 +967,7 @@ export function renderDailyItems() {
         : `<div class="bg-light border rounded p-2 mb-2 text-center text-muted small shadow-sm">尚無歷史盤點紀錄</div>`;
 
       html += `
-        <div class="card drug-card daily-sort-card mb-3 shadow-sm border-0 ${cardOpacityClass}" data-loc-code="${item.locCode}" style="border-left: 6px solid ${borderColor} !important;">
+        <div class="card drug-card daily-sort-card mb-3 shadow-sm border-0 ${cardOpacityClass}" data-track-key="${tKey}" style="border-left: 6px solid ${borderColor} !important;">
           <div class="card-body p-3">
             <div class="d-flex align-items-start gap-2 mb-1">
               ${dragHandleHtml}
@@ -869,6 +978,7 @@ export function renderDailyItems() {
               ${locBadgeHtml}
               ${tableBadgeHtml}
               ${newSapBadge}
+              ${missingSapBadge}
               ${hiddenBadge}
               ${sortControlsHtml}
             </div>
@@ -884,7 +994,7 @@ export function renderDailyItems() {
     } else {
       const updateInfo = (item.updateUser && item.updateTime) ? ` <span class="ms-1 badge bg-warning text-dark shadow-sm" style="font-size:0.65rem;"><i class="bi bi-pencil-square"></i> ${item.updateUser} 修改</span>` : '';
       html += `
-        <div class="card drug-card daily-sort-card mb-2 shadow-sm border-0 ${cardOpacityClass}" data-loc-code="${item.locCode}" style="border-left: 6px solid ${borderColor} !important;">
+        <div class="card drug-card daily-sort-card mb-2 shadow-sm border-0 ${cardOpacityClass}" data-track-key="${tKey}" style="border-left: 6px solid ${borderColor} !important;">
           <div class="card-body p-2">
             <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
               <div class="d-flex align-items-center gap-2" style="max-width: 72%;">
@@ -899,6 +1009,7 @@ export function renderDailyItems() {
               ${locBadgeHtml}
               ${tableBadgeHtml}
               ${newSapBadge}
+              ${missingSapBadge}
               ${hiddenBadge}
               ${sortControlsHtml}
             </div>
@@ -925,10 +1036,10 @@ export function renderDailyItems() {
       draggable: '.daily-sort-card',
       animation: 150,
       onEnd: () => {
-        const orderedLocs = Array.from(sortContainer.querySelectorAll('.daily-sort-card'))
-          .map(el => el.getAttribute('data-loc-code'))
+        const orderedKeys = Array.from(sortContainer.querySelectorAll('.daily-sort-card'))
+          .map(el => el.getAttribute('data-track-key'))
           .filter(Boolean);
-        applyReorderedLocs(orderedLocs);
+        applyReorderedTrackKeys(orderedKeys);
         renderDailyItems();
       }
     });
@@ -946,7 +1057,6 @@ function findDailyItemAfterSync(locCode, drugCode = '') {
   }
   return dailyItems.find(i => i.locCode === locCode) || null;
 }
-
 
 const submittingDailyLocs = new Set();
 
