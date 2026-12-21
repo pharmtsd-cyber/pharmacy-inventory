@@ -856,3 +856,58 @@ export function handleMonthlyAdjPrevLayer() {
     backToLobby();
   }
 }
+
+function recalcRowAdjFields(row, rawAdjVal) {
+  const rd = row.rowData || [];
+  const hasAdj = rawAdjVal !== '' && rawAdjVal !== null && rawAdjVal !== undefined && !isNaN(Number(rawAdjVal));
+  const adjNum = hasAdj ? Number(rawAdjVal) : null;
+  const currApp = Number(rd[9]) || 0;
+  const sapDay = Number(rd[10]) || 0;
+
+  rd[13] = hasAdj ? adjNum : '';
+  const finalDeclare = hasAdj ? adjNum : currApp;
+  const dDiff = finalDeclare - sapDay;
+  const dPct = sapDay <= 0 ? dDiff : (dDiff / sapDay);
+
+  rd[15] = finalDeclare;
+  rd[17] = dDiff;
+  rd[18] = (dPct * 100).toFixed(2) + '%';
+  row.rawQ = dPct;
+}
+
+export function applyCurrSapToAdjQty() {
+  const targetRows = adjFilteredRows && adjFilteredRows.length ? adjFilteredRows : (adjInitData.rows || []);
+  if (!targetRows.length) return alert('目前沒有可帶入的調帳資料列');
+
+  if (!confirm(`⚠️ 確定要將「當日SAP」數值帶入並覆蓋目前顯示（${targetRows.length} 筆）的「調帳成數字」欄位嗎？\n\n（覆蓋後需再按上方「存檔版本」才會寫入資料庫）`)) {
+    return;
+  }
+
+  targetRows.forEach(r => {
+    const currSap = Number(r.rowData?.[10]) || 0;
+    recalcRowAdjFields(r, currSap);
+  });
+
+  setAdjSaveStatus('⚠️ 已帶入當日SAP（尚未存檔版本）', '#dc3545');
+  recordAdjAudit('批次帶入當日SAP', `將 ${targetRows.length} 筆的「當日SAP」覆蓋至「調帳成數字」`);
+  renderAdjTable(adjFilteredRows);
+  showToast(`已將當日SAP帶入 ${targetRows.length} 筆「調帳成數字」`);
+}
+
+export function clearAdjQtyColumn() {
+  const targetRows = adjFilteredRows && adjFilteredRows.length ? adjFilteredRows : (adjInitData.rows || []);
+  if (!targetRows.length) return alert('目前沒有可清除的調帳資料列');
+
+  if (!confirm(`⚠️ 確定要清空目前顯示（${targetRows.length} 筆）的「調帳成數字」欄位嗎？\n\n（清空後申報數量將還原為當日APP，需再按上方「存檔版本」才會寫入資料庫）`)) {
+    return;
+  }
+
+  targetRows.forEach(r => {
+    recalcRowAdjFields(r, '');
+  });
+
+  setAdjSaveStatus('⚠️ 已清空調帳成數字（尚未存檔版本）', '#dc3545');
+  recordAdjAudit('批次清除調帳成數字', `清空 ${targetRows.length} 筆的「調帳成數字」`);
+  renderAdjTable(adjFilteredRows);
+  showToast(`已清空 ${targetRows.length} 筆「調帳成數字」`);
+}
