@@ -146,6 +146,21 @@ export async function loadDailyCustomPlans() {
     renderDailyPlanControls();
     return;
   }
+
+  const codeToUid = new Map();
+  for (const item of (dailyItems || [])) {
+    const uid = String(item?.locUid || item?.loc_uid || '').trim();
+    const code = String(item?.locCode || '').trim().toUpperCase();
+    if (uid && code && !codeToUid.has(code)) {
+      codeToUid.set(code, uid);
+    }
+  }
+  const upgradeToUid = (key) => {
+    const k = String(key || '').trim();
+    if (!k) return '';
+    return codeToUid.get(k.toUpperCase()) || k;
+  };
+
   try {
     const res = await fetchBackend('getDailyCustomPlans', { userId: session.id });
     if (res && res.success && Array.isArray(res.plans)) {
@@ -155,8 +170,8 @@ export async function loadDailyCustomPlans() {
         isOwner: p.isOwner !== undefined ? !!p.isOwner : (String(p.userId || '').trim().toUpperCase() === uid),
         isPublic: !!p.isPublic,
         ownerName: p.ownerName || p.userId || '',
-        locOrder: Array.isArray(p.locOrder) ? p.locOrder : [],
-        hiddenLocs: Array.isArray(p.hiddenLocs) ? p.hiddenLocs : []
+        locOrder: Array.from(new Set((Array.isArray(p.locOrder) ? p.locOrder : []).map(upgradeToUid).filter(Boolean))),
+        hiddenLocs: Array.from(new Set((Array.isArray(p.hiddenLocs) ? p.hiddenLocs : []).map(upgradeToUid).filter(Boolean)))
       }));
       if (activeDailyPlanId !== 'ALL' && !dailyCustomPlans.some(p => p.planId === activeDailyPlanId)) {
         activeDailyPlanId = 'ALL';
