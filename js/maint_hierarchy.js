@@ -1948,3 +1948,99 @@ export function batchMoveSelectedHierLocs() {
   }
   markBatchDirty(`已批次移動 ${movedCount} 個儲位至 ${targetTblId}`);
 }
+
+export async function unlockAllHierarchyExceptProtected() {
+  const protectedAreas = new Set(['BFY', 'BFZ']);
+
+  const ok = confirm(
+    '⚠️ 確定要取消所有區域的鎖定嗎？\n\n' +
+    '• 系統將解開所有「區域、盤點表、儲位」的鎖頭\n' +
+    '• 只有 BFY 與 BFZ 兩個區域會維持原本鎖定狀態，不會解開\n' +
+    '• 確認後將直接存檔並更新至資料庫'
+  );
+  if (!ok) return;
+
+  const isProtectedAreaCode = (code) => {
+    const c = String(code || '').trim().toUpperCase();
+    return protectedAreas.has(c);
+  };
+
+  // 建立受保護（BFY / BFZ）的 area_id 與 table_id 集合
+  const protectedAreaIds = new Set();
+  for (const a of (hierAreas || [])) {
+    if (isProtectedAreaCode(a.area_code) || isProtectedAreaCode(a.area_id)) {
+      protectedAreaIds.add(String(a.area_id || '').trim().toUpperCase());
+    }
+  }
+
+  const protectedTableIds = new Set();
+  for (const t of (hierTables || [])) {
+    const aCode = String(t.area_code || '').trim().toUpperCase();
+    const tId = String(t.table_id || '').trim().toUpperCase();
+    if (protectedAreaIds.has(aCode) || isProtectedAreaCode(aCode) || tId.startsWith('BFY') || tId.startsWith('BFZ')) {
+      protectedTableIds.add(tId);
+    }
+  }
+
+  let unlockedAreaCount = 0;
+  let unlockedTableCount = 0;
+  let unlockedLocCount = 0;
+
+  // 1. 區域解鎖（排除 BFY / BFZ）
+  for (const a of (hierAreas || [])) {
+    const aId = String(a.area_id || '').trim().toUpperCase();
+    if (protectedAreaIds.has(aId) || isProtectedAreaCode(a.area_code)) continue;
+    if (Number(a.is_locked) === 1 || a.is_locked === true) {
+      a.is_locked = 0;
+      unlockedAreaCount++;
+    }
+  }
+
+  // 2. 盤點表解鎖（排除 BFY / BFZ 底下）
+  for (const t of (hierTables || [])) {
+    const tId = String(t.table_id || '').trim().toUpperCase();
+    if (protectedTableIds.has(tId)) continue;
+    if (Number(t.is_locked) === 1 || t.is_locked === true) {
+      t.is_locked = 0;
+      unlockedTableCount++;
+    }
+  }
+
+  // 3. 儲位解鎖（排除 BFY / BFZ 底下）
+  for (const l of (hierLocations || [])) {
+    const tId = String(l.table_id || '').trim().toUpperCase();
+    const lCode = String(l.loc_code || '').trim().toUpperCase();
+    if (protectedTableIds.has(tId) || lCode.startsWith('BFY') || lCode.startsWith('BFZ')) continue;
+    if (Number(l.is_locked) === 1 || l.is_locked === true) {
+      l.is_locked = 0;
+      unlockedLocCount++;
+    }
+  }
+
+  if (unlockedAreaCount === 0 && unlockedTableCount === 0 && unlockedLocCount === 0) {
+    showToast('目前除了 BFY 與 BFZ 外，沒有其他已鎖定的項目');
+    return;
+  }
+
+  toggleLoader(true, '正在取消所有鎖定並更新資料庫...');
+  try {
+    const res = await fetchBackend('saveFullHierarchy', {
+      areas: JSON.stringify(hierAreas || []),
+      tables: JSON.stringify(hierTables || []),
+      locations: JSON.stringify(hierLocations || []),
+      segments: JSON.stringify(hierSegments || [])
+    });
+    toggleLoader(false);
+    if (!res || !res.success) {
+      return alert('取消鎖定存檔失敗：' + (res?.message || '未知錯誤'));
+    }
+
+    if (typeof renderHierarchy === 'function') renderHierarchy();
+    else if (typeof loadHierarchyData === 'function') loadHierarchyData();
+
+    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（BFY / BFZ 已保留）`);
+  } catch (err) {
+    toggleLoader(false);
+    alert('取消鎖定異常：' + err.message);
+  }
+}
