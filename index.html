@@ -877,6 +877,14 @@
               <input type="number" step="any" id="adj-custom-max" name="adj_custom_max" class="form-control form-control-sm border-primary" style="width:105px;" placeholder="上限" oninput="applyAdjFilters()">
             </span>
           </span>
+          <div class="d-flex flex-wrap gap-1 ms-auto">
+            <button type="button" class="btn btn-sm btn-outline-primary fw-bold text-nowrap" onclick="applyCurrSapToAdjQty()">
+              <i class="bi bi-arrow-down-circle"></i> 將當日SAP帶入調帳成數字
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger fw-bold text-nowrap" onclick="clearAdjQtyColumn()">
+              <i class="bi bi-eraser"></i> 清除 調帳成數字
+            </button>
+          </div>
         </div>
       </div>
       <div class="table-responsive bg-white border rounded shadow-sm" style="max-height:62vh; overflow:auto;">
