@@ -3,10 +3,11 @@ import { toggleLoader, switchView, showToast } from './ui.js';
 import { session, DEPT_NAME, currentDept } from './config.js';
 
 const UNIT_PREFIX_MAP = { opd: 'BA', ipd: 'BF', erd: 'BE', comp: 'BG' };
+const UNIT_CODES_ALL = ['BA', 'BF', 'BE', 'BG'];
+const PROTECTED_SUFFIXES = ['YYY', 'ZZZ'];
 const unitPrefix = UNIT_PREFIX_MAP[currentDept] || 'BF';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const AREA_SEG_PREFIX = 'AREA::';
-const PROTECTED_PREFIXES = ['BFY', 'BFZ'];
 
 let drugMasterSelectList = [];
 let hierAreas = [];
@@ -34,7 +35,13 @@ let droppedOnParent = false;
 
 function isProtectedCode(code) {
   const c = String(code || '').trim().toUpperCase();
-  return PROTECTED_PREFIXES.some(p => c.startsWith(p));
+  if (!c) return false;
+  if (c.startsWith('BFY') || c.startsWith('BFZ')) return true;
+  if (PROTECTED_SUFFIXES.some(suf => c.endsWith(suf))) return true;
+  for (const u of UNIT_CODES_ALL) {
+    if (c.startsWith(`${u}YYY`) || c.startsWith(`${u}ZZZ`)) return true;
+  }
+  return false;
 }
 
 function isProtectedArea(area) {
@@ -165,9 +172,6 @@ function findNextAvailableLocCode(tableId, segNo, usedLocSet, startSeq = 1) {
  * 重新同步區域編號、盤點表分段/編號與旗下未鎖定儲位的 loc_code（全程保留 loc_uid 不變）
  */
 function reencodeHierarchyCodes({ targetAreaId = null, targetTableId = null, syncTables = true, syncLocations = true } = {}) {
-  const lockedAreaIds = new Set(
-    hierAreas.filter(a => a.is_locked && a.area_id).map(a => String(a.area_id).toUpperCase())
-  );
   const usedAreaIds = new Set(
     hierAreas.filter(a => a.is_locked && a.area_id).map(a => String(a.area_id).toUpperCase())
   );
@@ -354,6 +358,43 @@ export function confirmLeaveHierarchy() {
   return ok;
 }
 
+export function openHierarchyWithAuth() {
+  const userId = session?.userId || session?.id || sessionStorage.getItem('userId') || '';
+  if (!userId) return alert('請先登入員工編號');
+
+  const portalKey = `hierarchy_${currentDept || 'ipd'}`;
+  toggleLoader(true, '正在驗證權限...');
+  fetchBackend('checkLogin', { id: userId, portalKey }).then(res => {
+    toggleLoader(false);
+    if (!res || !res.success) {
+      return alert(res?.message || `權限不足，無法進入【${DEPT_NAME}】分層儲位維護`);
+    }
+    initHierarchyMaintenance();
+  }).catch(err => {
+    toggleLoader(false);
+    alert('權限驗證失敗：' + err.message);
+  });
+}
+
+export function toggleTableSegCollapse(segNo) {
+  const key = `${selectedAreaId}_${segNo}`;
+  if (collapsedTableSegs.has(key)) collapsedTableSegs.delete(key);
+  else collapsedTableSegs.add(key);
+  renderTablesColumn();
+}
+
+export function toggleLocSegCollapse(segNo) {
+  const key = `${selectedTableId}_${segNo}`;
+  if (collapsedLocSegs.has(key)) collapsedLocSegs.delete(key);
+  else collapsedLocSegs.add(key);
+  renderLocationsColumn();
+}
+
+export function toggleShowVoidLocations() {
+  showVoidLocations = !showVoidLocations;
+  renderLocationsColumn();
+}
+
 export function initHierarchyMaintenance() {
   switchView('view-maintenance');
   const titleEl = document.getElementById('maint-dept-title');
@@ -459,11 +500,6 @@ export function runAutoEncodeHierarchy() {
   setHierDirtyState(true);
   renderLocationsColumn();
   showToast(`已完成【${selectedTableId}】儲位自動編碼，請記得點擊「存檔並更新」`, 'delete');
-}
-
-export function toggleShowVoidLocations() {
-  showVoidLocations = !showVoidLocations;
-  renderLocationsColumn();
 }
 
 // ==========================================
@@ -1950,7 +1986,6 @@ export async function submitLocEdit() {
   if (!newLocCode) return alert('請輸入儲位碼');
   if (!drugCode || !drugName) return alert('請填寫或從藥品主檔選取藥品代碼與藥品名稱');
 
-  // 已綁定藥品的 loc_uid 禁止更換為其他藥品
   if (existing && hasBoundDrug(existing)) {
     const boundCode = String(existing.drug_code || '').trim();
     const boundName = String(existing.drug_name || '').trim();
@@ -2204,13 +2239,13 @@ export function batchMoveSelectedHierLocs() {
 
 /**
  * 取消所有鎖定：
- * 只要區域、盤點表或儲位屬於 BFY 或 BFZ 開頭（含旗下所有子項目），一律維持鎖定不解開
+ * 只要區域、盤點表或儲位屬於各單位前綴 + YYY 或 ZZZ（或 BFY / BFZ）開頭，含旗下所有子項目，一律維持鎖定不解開
  */
 export async function unlockAllHierarchyExceptProtected() {
   const ok = confirm(
     '⚠️ 確定要取消所有區域的鎖定嗎？\n\n' +
     '• 系統將解開其餘區域、盤點表、儲位的鎖頭\n' +
-    '• 凡是 BFY 與 BFZ 開頭的區域，以及旗下所有盤點表與儲位，一律保留鎖定不會解開\n' +
+    '• 凡是各單位前綴 + YYY 或 ZZZ（如 BAY / BAZ / BFY / BFZ / BEY / BEZ / BGY / BGZ 等）開頭的區域，以及旗下所有盤點表與儲位，一律保留鎖定不會解開\n' +
     '• 確認後將直接存檔並更新至資料庫'
   );
   if (!ok) return;
@@ -2248,7 +2283,7 @@ export async function unlockAllHierarchyExceptProtected() {
   }
 
   if (unlockedAreaCount === 0 && unlockedTableCount === 0 && unlockedLocCount === 0) {
-    showToast('目前除了 BFY / BFZ 開頭及旗下項目外，沒有其他已鎖定的項目');
+    showToast('目前除了各單位 + YYY / ZZZ 保護區及旗下項目外，沒有其他已鎖定的項目');
     return;
   }
 
@@ -2271,7 +2306,7 @@ export async function unlockAllHierarchyExceptProtected() {
 
     setHierDirtyState(false);
     renderAreasColumn();
-    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（BFY / BFZ 旗下已保留）`);
+    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（YYY / ZZZ 保護區已保留）`);
   } catch (err) {
     toggleLoader(false);
     alert('取消鎖定異常：' + err.message);
