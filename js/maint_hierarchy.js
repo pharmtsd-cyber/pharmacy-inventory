@@ -1593,9 +1593,12 @@ export async function moveLocToTable(locKey, newTableId) {
 // Modals（區域 / 盤點表 / 儲位）
 // ==========================================
 export function syncAreaIdPreview() {
-  const code = (document.getElementById('a-area-code')?.value || '').trim().toUpperCase();
+  const codeEl = document.getElementById('a-area-code');
   const idEl = document.getElementById('a-area-id');
-  if (idEl && code) idEl.value = `${unitPrefix}${code}`;
+  if (!codeEl || !idEl) return;
+  const cleaned = codeEl.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 1);
+  codeEl.value = cleaned;
+  idEl.value = cleaned ? `${unitPrefix}${cleaned}` : unitPrefix;
 }
 
 export function openAreaModal(areaId = '') {
@@ -1603,8 +1606,9 @@ export function openAreaModal(areaId = '') {
   document.getElementById('a-editing-id').value = existing ? existing.area_id : '';
   const usedIds = new Set(hierAreas.map(a => String(a.area_id || '').toUpperCase()));
   const nextObj = existing ? { code: existing.area_code, id: existing.area_id } : findNextAvailableAreaCode(usedIds);
-  document.getElementById('a-area-code').value = nextObj.code;
-  document.getElementById('a-area-id').value = nextObj.id;
+  const initCode = String(nextObj.code || nextObj.id?.slice(-1) || 'A').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 1) || 'A';
+  document.getElementById('a-area-code').value = initCode;
+  document.getElementById('a-area-id').value = `${unitPrefix}${initCode}`;
   document.getElementById('a-area-name').value = existing ? existing.area_name : '';
   document.getElementById('a-area-desc').value = existing ? existing.area_desc : '';
   const lockChk = document.getElementById('a-is-locked');
@@ -1615,6 +1619,7 @@ export function openAreaModal(areaId = '') {
 }
 
 export async function submitAreaEdit() {
+  syncAreaIdPreview();
   const editingId = document.getElementById('a-editing-id').value.trim().toUpperCase();
   const areaCode = document.getElementById('a-area-code').value.trim().toUpperCase();
   const areaId = document.getElementById('a-area-id').value.trim().toUpperCase();
@@ -1622,13 +1627,15 @@ export async function submitAreaEdit() {
   const areaDesc = document.getElementById('a-area-desc').value.trim();
   const isLocked = !!document.getElementById('a-is-locked')?.checked;
 
-  if (!areaCode || !areaId || !areaName) return alert('請填寫區域代碼、區域編號與區域名稱');
+  if (!/^[A-Z]$/.test(areaCode) || !areaId || !areaName) {
+    return alert('請填寫有效的區域代碼（A-Z 單一英文字母）與區域名稱');
+  }
 
   const dup = hierAreas.find(a =>
     String(a.area_id || '').toUpperCase() === areaId &&
     String(a.area_id || '').toUpperCase() !== editingId
   );
-  if (dup) return alert(`❌ 區域編號重複！\n「${areaId}」已被區域【${dup.area_name}】使用，請更換其他編號。`);
+  if (dup) return alert(`❌ 區域編號重複！\n「${areaId}」已被區域【${dup.area_name}】使用，請更換其他區域代碼。`);
 
   const existing = editingId ? hierAreas.find(a => a.area_id.toUpperCase() === editingId) : null;
   if (existing) {
@@ -1707,9 +1714,16 @@ export async function deleteAreaItem(areaId) {
 
 export function syncTableIdPreview() {
   const areaId = (document.getElementById('t-area-id')?.value || '').trim().toUpperCase();
-  const code = (document.getElementById('t-table-code')?.value || '').trim().toUpperCase();
+  const segEl = document.getElementById('t-seg-code');
+  const codeEl = document.getElementById('t-table-code');
   const idEl = document.getElementById('t-table-id');
-  if (idEl && areaId && code) idEl.value = `${areaId}${code}`;
+  if (!segEl || !codeEl || !idEl) return;
+
+  const segChar = segEl.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 1);
+  const tblChar = codeEl.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 1);
+  segEl.value = segChar;
+  codeEl.value = tblChar;
+  idEl.value = `${areaId}${segChar}${tblChar}`;
 }
 
 export function openTableModal(tableId = '') {
@@ -1718,12 +1732,21 @@ export function openTableModal(tableId = '') {
   const areaId = existing ? existing.area_code : selectedAreaId;
   document.getElementById('t-editing-id').value = existing ? existing.table_id : '';
   document.getElementById('t-area-id').value = areaId;
+
   const usedIds = new Set(hierTables.map(t => String(t.table_id || '').toUpperCase()));
   const nextObj = existing
     ? { tCode: existing.table_code, tId: existing.table_id }
     : findNextAvailableTableCodeInSeg(areaId, selectedTableSegmentNo, usedIds, 0);
-  document.getElementById('t-table-code').value = nextObj.tCode;
-  document.getElementById('t-table-id').value = nextObj.tId;
+
+  const rawCode = String(nextObj.tCode || '').toUpperCase().replace(/[^A-Z]/g, '');
+  const initSeg = (existing && (Number(existing.segment_no ?? existing.is_section_start) || 0) > 0)
+    ? segNoToLetter(Number(existing.segment_no ?? existing.is_section_start))
+    : (rawCode.charAt(0) || 'A');
+  const initTbl = rawCode.length >= 2 ? rawCode.charAt(1) : (rawCode.charAt(0) || 'A');
+
+  document.getElementById('t-seg-code').value = initSeg;
+  document.getElementById('t-table-code').value = initTbl;
+  document.getElementById('t-table-id').value = `${areaId}${initSeg}${initTbl}`;
   document.getElementById('t-table-name').value = existing ? existing.table_name : '';
   document.getElementById('t-table-desc').value = existing ? existing.table_desc : '';
   const lockChk = document.getElementById('t-is-locked');
@@ -1734,27 +1757,28 @@ export function openTableModal(tableId = '') {
 }
 
 export async function submitTableEdit() {
+  syncTableIdPreview();
   const editingId = document.getElementById('t-editing-id').value.trim().toUpperCase();
   const areaId = document.getElementById('t-area-id').value.trim().toUpperCase();
-  let tableCode = document.getElementById('t-table-code').value.trim().toUpperCase();
+  const segChar = document.getElementById('t-seg-code').value.trim().toUpperCase();
+  const tblChar = document.getElementById('t-table-code').value.trim().toUpperCase();
   const tableId = document.getElementById('t-table-id').value.trim().toUpperCase();
-  if (tableId.startsWith(areaId) && tableId.length > areaId.length) {
-    tableCode = tableId.slice(areaId.length);
-  }
+  const tableCode = `${segChar}${tblChar}`;
   const tableName = document.getElementById('t-table-name').value.trim();
   const tableDesc = document.getElementById('t-table-desc').value.trim();
   const isLocked = !!document.getElementById('t-is-locked')?.checked;
 
-  if (!tableCode || !tableId || !tableName) return alert('請填寫盤點表代碼、編號與名稱');
+  if (!/^[A-Z]$/.test(segChar) || !/^[A-Z]$/.test(tblChar) || !tableId || !tableName) {
+    return alert('請填寫有效的分段（A-Z）、盤點表代碼（A-Z）與盤點表名稱');
+  }
 
   const dup = hierTables.find(t =>
     String(t.table_id || '').toUpperCase() === tableId &&
     String(t.table_id || '').toUpperCase() !== editingId
   );
-  if (dup) return alert(`❌ 盤點表編號重複！\n「${tableId}」已被盤點表【${dup.table_name}】使用，請更換其他編號。`);
+  if (dup) return alert(`❌ 盤點表編號重複！\n「${tableId}」已被盤點表【${dup.table_name}】使用，請更換其他分段或代碼。`);
 
-  const firstChar = tableCode.charAt(0);
-  const alphaIdx = ALPHABET.indexOf(firstChar);
+  const alphaIdx = ALPHABET.indexOf(segChar);
   const targetSegNo = alphaIdx >= 0 ? (alphaIdx + 1) : 0;
 
   const existing = editingId ? hierTables.find(x => x.table_id.toUpperCase() === editingId) : null;
@@ -1784,7 +1808,7 @@ export async function submitTableEdit() {
         unit_code: unitPrefix,
         table_id: segKey,
         segment_no: targetSegNo,
-        segment_name: `分段 ${firstChar}`
+        segment_name: `分段 ${segChar}`
       };
     }
   }
@@ -1826,11 +1850,27 @@ export async function submitTableEdit() {
     }
     if (tableModalInstance) tableModalInstance.hide();
     renderAreasColumn();
-    showToast(targetSegNo > 0 ? `✅ 已儲存盤點表並歸類至「分段 ${firstChar}」` : `✅ 已儲存盤點表 ${tableId}`);
+    showToast(targetSegNo > 0 ? `✅ 已儲存盤點表並歸類至「分段 ${segChar}」` : `✅ 已儲存盤點表 ${tableId}`);
   } catch (err) {
     toggleLoader(false);
     alert('儲存盤點表異常：' + err.message);
   }
+}
+
+export function syncLocCodePreview() {
+  const tblId = (document.getElementById('l-table-id')?.value || '').trim().toUpperCase();
+  const segEl = document.getElementById('l-segment-no');
+  const posEl = document.getElementById('l-pos-no');
+  const locEl = document.getElementById('l-loc-code');
+  if (!segEl || !posEl || !locEl) return;
+
+  const segChar = segEl.value.replace(/[^0-9]/g, '').slice(0, 1);
+  const posRaw = posEl.value.replace(/[^0-9]/g, '').slice(0, 3);
+  segEl.value = segChar;
+  posEl.value = posRaw;
+
+  const paddedPos = posRaw ? posRaw.padStart(3, '0') : '000';
+  locEl.value = `${tblId}${segChar || '0'}${paddedPos}`;
 }
 
 export async function deleteTableItem(tableId) {
@@ -1862,14 +1902,20 @@ export function openLocEditModal(locKey = '') {
   const tblId = existing ? existing.table_id : selectedTableId;
   const defaultSeg = existing ? (Number(existing.segment_no ?? existing.row_no) || 0) : (Number(selectedSegmentNo) || 0);
   const usedLocSet = new Set(getActiveLocations().map(l => String(l.loc_code || '').toUpperCase()));
-  const suggestedCode = existing ? existing.loc_code : findNextAvailableLocCode(tblId, defaultSeg, usedLocSet, 1).locCode;
+  const nextObj = existing
+    ? {
+        locCode: existing.loc_code,
+        posStr: String(existing.pos_no || String(existing.loc_code || '').slice(-3) || '001').replace(/[^0-9]/g, '').padStart(3, '0').slice(-3)
+      }
+    : findNextAvailableLocCode(tblId, defaultSeg, usedLocSet, 1);
 
   const isBound = !!(existing && hasBoundDrug(existing));
 
   document.getElementById('l-editing-code').value = existing ? (existing.loc_uid || existing.loc_code || '') : '';
   document.getElementById('l-table-id').value = tblId;
-  document.getElementById('l-loc-code').value = suggestedCode;
-  document.getElementById('l-segment-no').value = defaultSeg;
+  document.getElementById('l-segment-no').value = String(Math.max(0, Math.min(9, defaultSeg)));
+  document.getElementById('l-pos-no').value = nextObj.posStr;
+  document.getElementById('l-loc-code').value = `${tblId}${Math.max(0, Math.min(9, defaultSeg))}${nextObj.posStr}`;
   document.getElementById('l-is-locked').checked = existing ? !!existing.is_locked : false;
 
   const searchInput = document.getElementById('l-drug-search');
@@ -1969,13 +2015,20 @@ export function pickDrugFromMasterByIndex(idx) {
 }
 
 export async function submitLocEdit() {
+  syncLocCodePreview();
   const editingKey = document.getElementById('l-editing-code').value.trim();
   const existing = editingKey ? findLocByKey(editingKey) : null;
   if (existing) ensureLocUid(existing);
 
-  const tblId = document.getElementById('l-table-id').value.trim().toUpperCase();
-  const newLocCode = document.getElementById('l-loc-code').value.trim().toUpperCase();
-  const inputSegNo = Number(document.getElementById('l-segment-no').value) || 0;
+  const targetTableId = document.getElementById('l-table-id').value.trim().toUpperCase();
+  const segDigits = document.getElementById('l-segment-no').value.trim().replace(/[^0-9]/g, '');
+  const posDigits = document.getElementById('l-pos-no').value.trim().replace(/[^0-9]/g, '');
+  const targetSegNo = segDigits ? Number(segDigits) : 0;
+  const posStr = posDigits ? posDigits.padStart(3, '0').slice(-3) : '001';
+  const newLocCode = `${targetTableId}${targetSegNo}${posStr}`.toUpperCase();
+  document.getElementById('l-pos-no').value = posStr;
+  document.getElementById('l-loc-code').value = newLocCode;
+
   const isLocked = !!document.getElementById('l-is-locked').checked;
   let drugCode = document.getElementById('l-drug-code').value.trim();
   let drugName = document.getElementById('l-drug-name').value.trim();
@@ -1983,7 +2036,9 @@ export async function submitLocEdit() {
   const drugRemark = document.getElementById('l-drug-remark').value.trim();
   const dailyNotice = document.getElementById('l-daily-notice').value.trim();
 
-  if (!newLocCode) return alert('請輸入儲位碼');
+  if (!/^[0-9]$/.test(String(targetSegNo)) || !/^[0-9]{3}$/.test(posStr) || !newLocCode) {
+    return alert('請填寫有效的分段（0-9 一位數字）與儲位（001-999 三碼數字）');
+  }
   if (!drugCode || !drugName) return alert('請填寫或從藥品主檔選取藥品代碼與藥品名稱');
 
   if (existing && hasBoundDrug(existing)) {
@@ -2002,22 +2057,7 @@ export async function submitLocEdit() {
     String(l.loc_uid || '') !== String(existing?.loc_uid || '')
   );
   if (dup) {
-    return alert(`❌ 儲位碼重複！\n「${newLocCode}」已被藥品【${dup.drug_code} - ${dup.drug_name}】使用（盤點表：${dup.table_id}），請更換其他編號。`);
-  }
-
-  let targetTableId = tblId;
-  let targetSegNo = inputSegNo;
-
-  if (existing && newLocCode !== String(existing.loc_code || '').toUpperCase()) {
-    const sortedTables = [...hierTables].sort((a, b) => (b.table_id || '').length - (a.table_id || '').length);
-    const matchedTbl = sortedTables.find(t => t.table_id && newLocCode.startsWith(t.table_id.toUpperCase()));
-    if (matchedTbl) {
-      targetTableId = matchedTbl.table_id.toUpperCase();
-      const rest = newLocCode.slice(targetTableId.length);
-      if (/^[0-9]/.test(rest)) {
-        targetSegNo = Number(rest.charAt(0));
-      }
-    }
+    return alert(`❌ 儲位碼重複！\n「${newLocCode}」已被藥品【${dup.drug_code} - ${dup.drug_name}】使用（盤點表：${dup.table_id}），請更換其他分段或儲位編號。`);
   }
 
   if (existing) {
@@ -2025,6 +2065,7 @@ export async function submitLocEdit() {
       String(existing.loc_code || '').toUpperCase() === newLocCode &&
       String(existing.table_id || '').toUpperCase() === targetTableId &&
       (Number(existing.segment_no ?? existing.row_no) || 0) === targetSegNo &&
+      String(existing.pos_no || '').padStart(3, '0').slice(-3) === posStr &&
       !!existing.is_locked === isLocked &&
       String(existing.drug_code || '').trim() === drugCode &&
       String(existing.drug_name || '').trim() === drugName &&
@@ -2059,7 +2100,7 @@ export async function submitLocEdit() {
     unit_code: unitPrefix,
     table_id: targetTableId,
     row_no: String(targetSegNo),
-    pos_no: newLocCode.slice(-3) || existing?.pos_no || '001',
+    pos_no: posStr,
     segment_no: targetSegNo,
     is_locked: isLocked,
     status: existing ? (existing.status || '成立') : '成立',
