@@ -93,8 +93,12 @@ function applyDailyQueueToLocalState() {
   const queue = getDailyQueue();
   if (queue.length === 0) return;
   queue.forEach(req => {
-    const d = req.data;
-    const item = dailyItems.find(i => i.locCode === d.locCode);
+    const d = req.data || {};
+    const uid = String(d.locUid || d.loc_uid || '').trim();
+    const code = String(d.locCode || '').trim();
+    const item =
+      (uid ? dailyItems.find(i => String(i.locUid || i.loc_uid || '').trim() === uid) : null) ||
+      (code ? dailyItems.find(i => String(i.locCode || '').trim() === code) : null);
     if (item) {
       item.hasRecord = true;
       item.countedQty = d.handQty;
@@ -1061,33 +1065,45 @@ export function renderDailyItems() {
   }
 }
 
-function findDailyItemAfterSync(locCode, drugCode = '') {
-  if (locCode) {
-    const byLoc = dailyItems.find(i => i.locCode === locCode && i.sn);
-    if (byLoc) return byLoc;
+function findDailyItemAfterSync(locKey, drugCode = '') {
+  const key = String(locKey || '').trim();
+  if (key) {
+    const byUidWithSn = dailyItems.find(i => String(i.locUid || i.loc_uid || '').trim() === key && i.sn);
+    if (byUidWithSn) return byUidWithSn;
+    const byLocWithSn = dailyItems.find(i => String(i.locCode || '').trim() === key && i.sn);
+    if (byLocWithSn) return byLocWithSn;
   }
   if (drugCode) {
     const byCode = dailyItems.find(i => i.drugCode === drugCode && i.sn);
     if (byCode) return byCode;
   }
-  return dailyItems.find(i => i.locCode === locCode) || null;
+  return (
+    (key ? dailyItems.find(i => String(i.locUid || i.loc_uid || '').trim() === key || String(i.locCode || '').trim() === key) : null) ||
+    null
+  );
 }
 
 const submittingDailyLocs = new Set();
 
 export async function submitDailyOne(loc, dCode, dName, tId) {
-  if (submittingDailyLocs.has(loc)) return;
+  const item =
+    dailyItems.find(i => String(i.locUid || i.loc_uid || '').trim() === String(loc || '').trim()) ||
+    dailyItems.find(i => i.locCode === loc);
+  if (!item) return;
 
-  const inputEl = document.getElementById(`qty-${loc}`);
+  const uid = String(item.locUid || item.loc_uid || '').trim();
+  const code = item.locCode || loc;
+  const lockKey = uid || code;
+  if (submittingDailyLocs.has(lockKey)) return;
+
+  const inputEl = document.getElementById(`qty-${code}`);
   const qty = inputEl ? inputEl.value.trim() : '';
   if (qty === '' || Number(qty) < 0) return alert('請輸入有效數量');
 
   const dateEl = document.getElementById('header-date-select');
   const dStr = dateEl ? dateEl.value : '';
-  const item = dailyItems.find(i => i.locCode === loc);
-  if (!item) return;
 
-  submittingDailyLocs.add(loc);
+  submittingDailyLocs.add(lockKey);
   if (inputEl) {
     inputEl.value = '';
     inputEl.disabled = true;
@@ -1103,7 +1119,13 @@ export async function submitDailyOne(loc, dCode, dName, tId) {
     item.timeStr = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     const queue = getDailyQueue();
-    const filteredQueue = queue.filter(q => !(q.data && q.data.locCode === loc));
+    const filteredQueue = queue.filter(q => {
+      const qd = q.data || {};
+      const qUid = String(qd.locUid || qd.loc_uid || '').trim();
+      const qCode = String(qd.locCode || '').trim();
+      return !((uid && qUid && qUid === uid) || (code && qCode && qCode === code));
+    });
+
     filteredQueue.push({
       queueId: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       timestamp: now.getTime(),
@@ -1119,7 +1141,8 @@ export async function submitDailyOne(loc, dCode, dName, tId) {
         drugName: dName,
         handQty: qty,
         tableId: tId,
-        locCode: loc,
+        locUid: uid,
+        locCode: code,
         inventoryDate: dStr,
         barcode: ''
       }
@@ -1135,16 +1158,17 @@ export async function submitDailyOne(loc, dCode, dName, tId) {
     await flushDailyQueue({ showBlockingLoader: false });
   } finally {
     setTimeout(() => {
-      submittingDailyLocs.delete(loc);
-      const nextInput = document.getElementById(`qty-${loc}`);
+      submittingDailyLocs.delete(lockKey);
+      const nextInput = document.getElementById(`qty-${code}`);
       if (nextInput) nextInput.disabled = false;
     }, 400);
   }
 }
 
-export async function editDailyQty(locCode, currentQty) {
-  let item = dailyItems.find(i => i.locCode === locCode);
+export async function editDailyQty(locKey, currentQty) {
+  let item = findDailyItemAfterSync(locKey);
   const origDrugCode = item?.drugCode || '';
+  const canonicalKey = String(item?.locUid || item?.loc_uid || item?.locCode || locKey || '').trim();
 
   if (getDailyQueueCount() > 0 || !item || !item.sn) {
     await flushDailyQueue({ showBlockingLoader: true });
@@ -1160,7 +1184,7 @@ export async function editDailyQty(locCode, currentQty) {
         resolve();
       }).catch(() => resolve());
     });
-    item = findDailyItemAfterSync(locCode, origDrugCode);
+    item = findDailyItemAfterSync(canonicalKey, origDrugCode);
   }
 
   if (!item || !item.sn) return alert('尚未取得識別碼，請重整後再試');
@@ -1182,9 +1206,10 @@ export async function editDailyQty(locCode, currentQty) {
   }).catch(err => { item.countedQty = oldQty; renderDailyItems(); });
 }
 
-export async function toggleDailyStatus(locCode, newStatus) {
-  let item = dailyItems.find(i => i.locCode === locCode);
+export async function toggleDailyStatus(locKey, newStatus) {
+  let item = findDailyItemAfterSync(locKey);
   const origDrugCode = item?.drugCode || '';
+  const canonicalKey = String(item?.locUid || item?.loc_uid || item?.locCode || locKey || '').trim();
 
   if (getDailyQueueCount() > 0 || !item || !item.sn) {
     await flushDailyQueue({ showBlockingLoader: true });
@@ -1200,7 +1225,7 @@ export async function toggleDailyStatus(locCode, newStatus) {
         resolve();
       }).catch(() => resolve());
     });
-    item = findDailyItemAfterSync(locCode, origDrugCode);
+    item = findDailyItemAfterSync(canonicalKey, origDrugCode);
   }
 
   if (!item || !item.sn) return alert('尚未取得識別碼，請重整後再試');
