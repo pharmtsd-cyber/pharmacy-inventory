@@ -66,11 +66,15 @@ function applyMonthlyQueueToLocalState() {
   if (queue.length === 0) return;
 
   queue.forEach(req => {
-    const d = req.data;
+    const d = req.data || {};
     if (d.type === '盤點調劑台') {
-      const table = monthlyTables.find(t => t.id === d.tableId);
+      const uid = String(d.locUid || d.loc_uid || '').trim();
+      const code = String(d.locCode || '').trim();
+      const table = monthlyTables.find(t => t.id === d.tableId) || monthlyTables.find(t =>
+        Array.isArray(t.items) && t.items.some(i => (uid && i.locUid === uid) || (code && i.locCode === code))
+      );
       if (table) {
-        const item = table.items.find(i => i.locCode === d.locCode);
+        const item = table.items.find(i => (uid && i.locUid === uid) || (code && i.locCode === code));
         if (item) {
           item.hasCounted = true;
           item.countedQty = d.handQty;
@@ -91,6 +95,7 @@ function applyMonthlyQueueToLocalState() {
         tStamp: req.timestamp || Date.now(),
         type: d.type,
         dispType: d.dispType,
+        locUid: d.locUid || d.loc_uid || '',
         loc: d.locCode || '',
         tableId: d.tableId || '',
         status: '成立',
@@ -465,19 +470,23 @@ export function submitMonthlyOnline(actionSrc, parsedData = null, writePriceCode
 const submittingMonthlyKeys = new Set();
 
 export async function submitMonthlyDeskOne(loc, dCode, dName, tId) {
-  const lockKey = `desk_${loc}`;
-  if (submittingMonthlyKeys.has(lockKey)) return;
-
-  const inputEl = document.getElementById(`m-qty-${loc}`);
-  const qty = inputEl ? inputEl.value.trim() : '';
-  if (qty === '' || Number(qty) < 0) return alert('請輸入有效數量');
-
   const tableSelect = document.getElementById('monthly-table-select');
   const tableId = tableSelect ? tableSelect.value : '';
-  const tableData = monthlyTables.find(t => t.id === tableId);
+  const tableData =
+    monthlyTables.find(t => t.id === tableId) ||
+    monthlyTables.find(t => Array.isArray(t.items) && t.items.some(i => i.locUid === loc || i.locCode === loc));
   if (!tableData) return;
-  const item = tableData.items.find(i => i.locCode === loc);
+  const item = tableData.items.find(i => i.locUid === loc || i.locCode === loc);
   if (!item) return;
+
+  const uid = String(item.locUid || item.loc_uid || '').trim();
+  const code = item.locCode || loc;
+  const lockKey = `desk_${uid || code}`;
+  if (submittingMonthlyKeys.has(lockKey)) return;
+
+  const inputEl = document.getElementById(`m-qty-${code}`) || document.getElementById(`m-qty-${loc}`);
+  const qty = inputEl ? inputEl.value.trim() : '';
+  if (qty === '' || Number(qty) < 0) return alert('請輸入有效數量');
 
   submittingMonthlyKeys.add(lockKey);
   if (inputEl) {
@@ -494,9 +503,15 @@ export async function submitMonthlyDeskOne(loc, dCode, dName, tId) {
     item.countedUser = session.name;
     item.countedTime = timeStr;
 
-    const tempSn = 'PENDING_' + loc;
+    const tempSn = 'PENDING_' + (uid || code);
     const queue = getMonthlyQueue();
-    const existingIdx = queue.findIndex(q => q.data && q.data.locCode === loc && q.data.type === '盤點調劑台');
+    const existingIdx = queue.findIndex(q => {
+      if (!q.data || q.data.type !== '盤點調劑台') return false;
+      const qUid = String(q.data.locUid || q.data.loc_uid || '').trim();
+      const qCode = String(q.data.locCode || '').trim();
+      return (uid && qUid && qUid === uid) || (code && qCode && qCode === code);
+    });
+
     const queueItem = {
       queueId: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       tempSn,
@@ -514,7 +529,8 @@ export async function submitMonthlyDeskOne(loc, dCode, dName, tId) {
         drugName: dName,
         handQty: qty,
         tableId: tId,
-        locCode: loc,
+        locUid: uid,
+        locCode: code,
         barcode: ''
       }
     };
@@ -810,6 +826,7 @@ export function handleTableSelectChange() {
 function findLocationHintByRecord(record) {
   let desc = '';
   let remarkByDrugCode = '';
+  const recUid = String(record.locUid || record.loc_uid || '').trim();
   const recCodeKey = String(record.code || '').trim().toUpperCase();
 
   for (const t of monthlyTables || []) {
@@ -819,7 +836,9 @@ function findLocationHintByRecord(record) {
       if (sameDrug && !remarkByDrugCode && String(i.remark || '').trim()) {
         remarkByDrugCode = String(i.remark || '').trim();
       }
-      if (record.loc && i.locCode === record.loc) {
+      const sameLoc = (recUid && String(i.locUid || i.loc_uid || '').trim() === recUid) ||
+                      (record.loc && i.locCode === record.loc);
+      if (sameLoc) {
         desc = i.desc || '';
         const exactRemark = String(i.remark || '').trim();
         if (exactRemark) {
@@ -829,7 +848,7 @@ function findLocationHintByRecord(record) {
     }
   }
 
-  if (!desc && !record.loc && recCodeKey) {
+  if (!desc && !record.loc && !recUid && recCodeKey) {
     for (const t of monthlyTables || []) {
       if (!Array.isArray(t.items)) continue;
       const matched = t.items.find(i => String(i.drugCode || '').trim().toUpperCase() === recCodeKey);
