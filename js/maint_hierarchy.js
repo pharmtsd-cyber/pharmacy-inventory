@@ -5,6 +5,7 @@ import { session, DEPT_NAME, currentDept } from './config.js';
 const UNIT_PREFIX_MAP = { opd: 'BA', ipd: 'BF', erd: 'BE', comp: 'BG' };
 const UNIT_CODES_ALL = ['BA', 'BF', 'BE', 'BG'];
 const PROTECTED_SUFFIXES = ['YYY', 'ZZZ'];
+const PROTECTED_EXACT_OR_PREFIX = ['BFY', 'BFZ', 'BAY', 'BAZ'];
 const unitPrefix = UNIT_PREFIX_MAP[currentDept] || 'BF';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const AREA_SEG_PREFIX = 'AREA::';
@@ -36,10 +37,17 @@ let droppedOnParent = false;
 function isProtectedCode(code) {
   const c = String(code || '').trim().toUpperCase();
   if (!c) return false;
-  if (c.startsWith('BFY') || c.startsWith('BFZ')) return true;
+  if (PROTECTED_EXACT_OR_PREFIX.some(p => c === p || c.startsWith(p))) return true;
   if (PROTECTED_SUFFIXES.some(suf => c.endsWith(suf))) return true;
   for (const u of UNIT_CODES_ALL) {
-    if (c.startsWith(`${u}YYY`) || c.startsWith(`${u}ZZZ`)) return true;
+    if (
+      c.startsWith(`${u}YYY`) ||
+      c.startsWith(`${u}ZZZ`) ||
+      c === `${u}Y` ||
+      c === `${u}Z`
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -2280,13 +2288,13 @@ export function batchMoveSelectedHierLocs() {
 
 /**
  * 取消所有鎖定：
- * 只要區域、盤點表或儲位屬於各單位前綴 + YYY 或 ZZZ（或 BFY / BFZ）開頭，含旗下所有子項目，一律維持鎖定不解開
+ * 只要區域、盤點表或儲位屬於各單位前綴 + YYY / ZZZ（及 BFY / BFZ / BAY / BAZ 等保護區）與旗下所有子項目，一律維持鎖定不解開
  */
 export async function unlockAllHierarchyExceptProtected() {
   const ok = confirm(
     '⚠️ 確定要取消所有區域的鎖定嗎？\n\n' +
     '• 系統將解開其餘區域、盤點表、儲位的鎖頭\n' +
-    '• 凡是各單位前綴 + YYY 或 ZZZ（如 BAY / BAZ / BFY / BFZ / BEY / BEZ / BGY / BGZ 等）開頭的區域，以及旗下所有盤點表與儲位，一律保留鎖定不會解開\n' +
+    '• 凡是各單位前綴 + YYY / ZZZ（及 BFY / BFZ / BAY / BAZ 等保護區）與旗下所有盤點表、儲位，一律保留鎖定不會解開\n' +
     '• 確認後將直接存檔並更新至資料庫'
   );
   if (!ok) return;
@@ -2324,7 +2332,7 @@ export async function unlockAllHierarchyExceptProtected() {
   }
 
   if (unlockedAreaCount === 0 && unlockedTableCount === 0 && unlockedLocCount === 0) {
-    showToast('目前除了各單位 + YYY / ZZZ 保護區及旗下項目外，沒有其他已鎖定的項目');
+    showToast('目前除了受保護區域及旗下項目外，沒有其他已鎖定的項目');
     return;
   }
 
@@ -2347,7 +2355,7 @@ export async function unlockAllHierarchyExceptProtected() {
 
     setHierDirtyState(false);
     renderAreasColumn();
-    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（YYY / ZZZ 保護區已保留）`);
+    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（保護區及旗下已保留）`);
   } catch (err) {
     toggleLoader(false);
     alert('取消鎖定異常：' + err.message);
