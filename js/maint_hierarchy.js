@@ -6,6 +6,7 @@ const UNIT_PREFIX_MAP = { opd: 'BA', ipd: 'BF', erd: 'BE', comp: 'BG' };
 const unitPrefix = UNIT_PREFIX_MAP[currentDept] || 'BF';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const AREA_SEG_PREFIX = 'AREA::';
+const PROTECTED_PREFIXES = ['BFY', 'BFZ'];
 
 let drugMasterSelectList = [];
 let hierAreas = [];
@@ -21,49 +22,101 @@ let areaModalInstance = null;
 let tableModalInstance = null;
 let locModalInstance = null;
 let hasUnsavedHierChanges = false;
-let selectedHierLocCodes = new Set();
+let selectedHierLocUids = new Set();
+let showVoidLocations = false;
 
 const collapsedTableSegs = new Set();
 const collapsedLocSegs = new Set();
 
-// 依目前所在單位（opd / ipd / erd / comp）對應驗證「網站權限管理」的分層儲位維護規則
-export async function openHierarchyWithAuth() {
-  const userId = session?.userId || session?.id || sessionStorage.getItem('userId') || '';
-  if (!userId) return alert('請先登入員工編號');
-
-  const portalKey = `hierarchy_${currentDept || 'ipd'}`;
-  toggleLoader(true, '正在驗證權限...');
-  try {
-    const res = await fetchBackend('checkLogin', { id: userId, portalKey });
-    toggleLoader(false);
-    if (!res || !res.success) {
-      return alert(res?.message || `權限不足，無法進入【${DEPT_NAME}】分層儲位維護`);
-    }
-    initHierarchyMaintenance();
-  } catch (err) {
-    toggleLoader(false);
-    alert('權限驗證失敗：' + err.message);
-  }
-}
-
-export function toggleTableSegCollapse(segNo) {
-  const key = `${selectedAreaId}_${segNo}`;
-  if (collapsedTableSegs.has(key)) collapsedTableSegs.delete(key);
-  else collapsedTableSegs.add(key);
-  renderTablesColumn();
-}
-
-export function toggleLocSegCollapse(segNo) {
-  const key = `${selectedTableId}_${segNo}`;
-  if (collapsedLocSegs.has(key)) collapsedLocSegs.delete(key);
-  else collapsedLocSegs.add(key);
-  renderLocationsColumn();
-}
-
-// 跨層拖拉狀態（子層拖拉至父層）
 let draggingTableId = null;
-let draggingLocCode = null;
+let draggingLocUid = null;
 let droppedOnParent = false;
+
+function isProtectedCode(code) {
+  const c = String(code || '').trim().toUpperCase();
+  return PROTECTED_PREFIXES.some(p => c.startsWith(p));
+}
+
+function isProtectedArea(area) {
+  if (!area) return false;
+  return isProtectedCode(area.area_id) || isProtectedCode(area.area_code);
+}
+
+function getProtectedAreaIdsSet() {
+  const set = new Set();
+  for (const a of (hierAreas || [])) {
+    if (isProtectedArea(a) && a.area_id) {
+      set.add(String(a.area_id).trim().toUpperCase());
+    }
+  }
+  return set;
+}
+
+function getProtectedTableIdsSet(protectedAreaIds = null) {
+  const pAreas = protectedAreaIds || getProtectedAreaIdsSet();
+  const set = new Set();
+  for (const t of (hierTables || [])) {
+    const tId = String(t.table_id || '').trim().toUpperCase();
+    const aCode = String(t.area_code || '').trim().toUpperCase();
+    if (isProtectedCode(tId) || isProtectedCode(aCode) || pAreas.has(aCode)) {
+      if (tId) set.add(tId);
+    }
+  }
+  return set;
+}
+
+function isProtectedTable(table, protectedAreaIds = null) {
+  if (!table) return false;
+  const pAreas = protectedAreaIds || getProtectedAreaIdsSet();
+  const tId = String(table.table_id || '').trim().toUpperCase();
+  const aCode = String(table.area_code || '').trim().toUpperCase();
+  return isProtectedCode(tId) || isProtectedCode(aCode) || pAreas.has(aCode);
+}
+
+function isProtectedLocation(loc, protectedTableIds = null) {
+  if (!loc) return false;
+  const pTables = protectedTableIds || getProtectedTableIdsSet();
+  const tId = String(loc.table_id || '').trim().toUpperCase();
+  const lCode = String(loc.loc_code || '').trim().toUpperCase();
+  return isProtectedCode(lCode) || (tId && pTables.has(tId));
+}
+
+function generateLocalLocUid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `LOC_${crypto.randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+  }
+  return `LOC_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+}
+
+function ensureLocUid(loc) {
+  if (!loc) return '';
+  if (!loc.loc_uid || !String(loc.loc_uid).trim()) {
+    loc.loc_uid = generateLocalLocUid();
+  }
+  return String(loc.loc_uid).trim();
+}
+
+function isLocVoid(loc) {
+  return String(loc?.status || '成立').trim() === '作廢';
+}
+
+function hasBoundDrug(loc) {
+  return !!(String(loc?.drug_code || '').trim() || String(loc?.drug_name || '').trim());
+}
+
+function findLocByKey(key) {
+  if (!key) return null;
+  const s = String(key).trim();
+  return (
+    hierLocations.find(l => String(l.loc_uid || '').trim() === s) ||
+    hierLocations.find(l => String(l.loc_code || '').trim().toUpperCase() === s.toUpperCase()) ||
+    null
+  );
+}
+
+function getActiveLocations() {
+  return (hierLocations || []).filter(l => !isLocVoid(l));
+}
 
 function segNoToLetter(segNo) {
   const n = Number(segNo) || 0;
@@ -105,6 +158,174 @@ function findNextAvailableLocCode(tableId, segNo, usedLocSet, startSeq = 1) {
     seq++;
   }
   return { locCode: `${tableId}${segChar}999`.toUpperCase(), posStr: '999', nextSeq: 1000 };
+}
+
+/**
+ * 依「單位(2) + 區域(A-Z, 1) + 盤點表(分段A-Z + 排序A-Z, 2) + 儲位(分段1-9 + 流水001-999, 4)」
+ * 重新同步區域編號、盤點表分段/編號與旗下未鎖定儲位的 loc_code（全程保留 loc_uid 不變）
+ */
+function reencodeHierarchyCodes({ targetAreaId = null, targetTableId = null, syncTables = true, syncLocations = true } = {}) {
+  const lockedAreaIds = new Set(
+    hierAreas.filter(a => a.is_locked && a.area_id).map(a => String(a.area_id).toUpperCase())
+  );
+  const usedAreaIds = new Set(
+    hierAreas.filter(a => a.is_locked && a.area_id).map(a => String(a.area_id).toUpperCase())
+  );
+
+  const areaIdRemap = {};
+  hierAreas.forEach((a, aIdx) => {
+    const oldId = String(a.area_id || '').toUpperCase();
+    const letter = ALPHABET[aIdx] || 'Z';
+    const uCode = String(a.unit_code || unitPrefix).trim().toUpperCase().slice(0, 2) || unitPrefix;
+
+    if (!a.is_locked) {
+      let candidateId = `${uCode}${letter}`;
+      if (usedAreaIds.has(candidateId) && candidateId !== oldId) {
+        const nextObj = findNextAvailableAreaCode(usedAreaIds);
+        candidateId = nextObj.id;
+      }
+      a.area_code = candidateId.slice(-1);
+      a.area_id = candidateId;
+      usedAreaIds.add(candidateId);
+      if (oldId && oldId !== candidateId) {
+        areaIdRemap[oldId] = candidateId;
+        if (selectedAreaId === oldId) selectedAreaId = candidateId;
+      }
+    } else if (oldId) {
+      usedAreaIds.add(oldId);
+    }
+  });
+
+  if (Object.keys(areaIdRemap).length > 0) {
+    hierTables.forEach(t => {
+      const aKey = String(t.area_code || '').toUpperCase();
+      if (areaIdRemap[aKey]) t.area_code = areaIdRemap[aKey];
+    });
+    hierSegments.forEach(s => {
+      if (s.table_id && s.table_id.startsWith(AREA_SEG_PREFIX)) {
+        const rawA = s.table_id.slice(AREA_SEG_PREFIX.length).toUpperCase();
+        if (areaIdRemap[rawA]) s.table_id = `${AREA_SEG_PREFIX}${areaIdRemap[rawA]}`;
+      }
+    });
+  }
+
+  const tableIdRemap = {};
+  const areasToProcess = targetAreaId
+    ? [String(targetAreaId).toUpperCase()]
+    : hierAreas.map(a => String(a.area_id || '').toUpperCase()).filter(Boolean);
+
+  if (syncTables) {
+    const usedTableIds = new Set(
+      hierTables.filter(t => t.is_locked && t.table_id).map(t => String(t.table_id).toUpperCase())
+    );
+
+    for (const aId of areasToProcess) {
+      const areaSegKey = `${AREA_SEG_PREFIX}${aId}`;
+      const areaSegs = hierSegments
+        .filter(s => s.table_id === areaSegKey && Number(s.segment_no) > 0)
+        .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
+
+      const segNoMap = {};
+      areaSegs.forEach((sg, idx) => {
+        segNoMap[Number(sg.segment_no)] = idx + 1;
+      });
+
+      const areaTbls = hierTables.filter(t => String(t.area_code || '').toUpperCase() === aId);
+      const minorCounterBySeg = {};
+
+      areaTbls.forEach(t => {
+        const oldTId = String(t.table_id || '').toUpperCase();
+        const rawSeg = Number(t.segment_no ?? t.is_section_start) || 0;
+        const normSeg = rawSeg > 0 && segNoMap[rawSeg] ? segNoMap[rawSeg] : 0;
+        t.segment_no = normSeg;
+        t.is_section_start = normSeg;
+
+        if (t.is_locked) {
+          if (oldTId) usedTableIds.add(oldTId);
+          return;
+        }
+
+        const startMin = minorCounterBySeg[normSeg] || 0;
+        const picked = findNextAvailableTableCodeInSeg(aId, normSeg, usedTableIds, startMin);
+        minorCounterBySeg[normSeg] = picked.nextMinor;
+        usedTableIds.add(picked.tId);
+
+        t.table_code = picked.tCode;
+        t.table_id = picked.tId;
+
+        if (oldTId && oldTId !== picked.tId) {
+          tableIdRemap[oldTId] = picked.tId;
+          if (selectedTableId === oldTId) selectedTableId = picked.tId;
+        }
+      });
+    }
+
+    if (Object.keys(tableIdRemap).length > 0) {
+      hierLocations.forEach(l => {
+        const tKey = String(l.table_id || '').toUpperCase();
+        if (tableIdRemap[tKey]) l.table_id = tableIdRemap[tKey];
+      });
+      hierSegments.forEach(s => {
+        const tKey = String(s.table_id || '').toUpperCase();
+        if (tableIdRemap[tKey]) s.table_id = tableIdRemap[tKey];
+      });
+    }
+  }
+
+  if (syncLocations) {
+    const targetTableSet = new Set();
+    if (targetTableId) {
+      const mapped = tableIdRemap[String(targetTableId).toUpperCase()] || String(targetTableId).toUpperCase();
+      targetTableSet.add(mapped);
+    } else {
+      hierTables.forEach(t => {
+        const aId = String(t.area_code || '').toUpperCase();
+        if (areasToProcess.includes(aId) && t.table_id) {
+          targetTableSet.add(String(t.table_id).toUpperCase());
+        }
+      });
+    }
+
+    const usedLocCodes = new Set(
+      hierLocations
+        .filter(l => !isLocVoid(l) && l.loc_code && (l.is_locked || !targetTableSet.has(String(l.table_id || '').toUpperCase())))
+        .map(l => String(l.loc_code).toUpperCase())
+    );
+
+    for (const tId of targetTableSet) {
+      const tblSegs = hierSegments
+        .filter(s => String(s.table_id || '').toUpperCase() === tId && Number(s.segment_no) > 0)
+        .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
+
+      const segRemap = {};
+      tblSegs.forEach((sg, idx) => {
+        segRemap[Number(sg.segment_no)] = idx + 1;
+      });
+
+      const seqBySeg = {};
+      hierLocations.forEach(l => {
+        ensureLocUid(l);
+        if (String(l.table_id || '').toUpperCase() !== tId || isLocVoid(l)) return;
+
+        const rawSeg = Number(l.segment_no ?? l.row_no) || 0;
+        const mappedSeg = rawSeg > 0 && segRemap[rawSeg] ? segRemap[rawSeg] : 0;
+        l.segment_no = mappedSeg;
+        l.row_no = String(mappedSeg);
+
+        if (l.is_locked && l.loc_code) {
+          usedLocCodes.add(String(l.loc_code).toUpperCase());
+          return;
+        }
+
+        const startSeq = seqBySeg[mappedSeg] || 1;
+        const picked = findNextAvailableLocCode(tId, mappedSeg, usedLocCodes, startSeq);
+        usedLocCodes.add(picked.locCode);
+        seqBySeg[mappedSeg] = picked.nextSeq;
+        l.pos_no = picked.posStr;
+        l.loc_code = picked.locCode;
+      });
+    }
+  }
 }
 
 function setHierDirtyState(isDirty) {
@@ -158,11 +379,16 @@ export function loadHierarchyData(silent = false) {
       is_section_start: Number(t.is_section_start) || 0,
       segment_no: Number(t.is_section_start) || 0
     }));
-    hierLocations = (res.locations || []).map(l => ({
-      ...l,
-      is_locked: !!l.is_locked,
-      segment_no: Number(l.row_no) || 0
-    }));
+    hierLocations = (res.locations || []).map(l => {
+      const copy = {
+        ...l,
+        is_locked: !!l.is_locked,
+        segment_no: Number(l.row_no) || 0,
+        status: String(l.status || '成立').trim() === '作廢' ? '作廢' : '成立'
+      };
+      ensureLocUid(copy);
+      return copy;
+    });
     hierSegments = (res.segments || []).map(s => ({
       ...s,
       segment_no: Number(s.segment_no) || 1
@@ -179,7 +405,6 @@ export function loadHierarchyData(silent = false) {
   });
 }
 
-// 僅供「拖拉排序 / 自動編碼 / 批次移動」使用：標記未存檔，等按「存檔並更新」再批次寫入
 function markBatchDirty(toastMsg = '') {
   setHierDirtyState(true);
   renderAreasColumn();
@@ -191,6 +416,7 @@ export function saveHierarchyManual() {
     showToast('目前無異動資料，無需存檔');
     return;
   }
+  hierLocations.forEach(ensureLocUid);
   toggleLoader(true, '正在存檔並更新分層儲位...');
   const tablesPayload = hierTables.map(t => ({
     ...t,
@@ -221,79 +447,23 @@ export function runAutoEncodeHierarchy() {
   const targetTable = hierTables.find(t => t.table_id === selectedTableId);
   const tblLabel = targetTable ? `${targetTable.table_id} - ${targetTable.table_name}` : selectedTableId;
 
-  if (!confirm(`確定要針對盤點表【${tblLabel}】執行「儲位自動編碼」嗎？\n\n• 僅重編此盤點表底下「未上鎖」的儲位碼\n• 第一層區域、第二層盤點表與其他盤點表皆不受影響\n• 已上鎖 (🔒) 的儲位將維持原碼並自動避開重複\n• 執行後請記得點擊「存檔並更新」寫入資料庫`)) return;
+  if (!confirm(`確定要針對盤點表【${tblLabel}】執行「儲位自動編碼」嗎？\n\n• 依分段（1-9）與順序（001-999）重編此盤點表「未上鎖且未作廢」的儲位碼\n• 儲位唯一識別碼 (loc_uid) 維持不變\n• 已上鎖 (🔒) 的儲位將維持原碼並自動避開重複\n• 執行後請記得點擊「存檔並更新」寫入資料庫`)) return;
 
-  const otherSegments = hierSegments.filter(s => s.table_id !== selectedTableId);
-  const segsForTbl = hierSegments
-    .filter(s => s.table_id === selectedTableId && Number(s.segment_no) > 0)
-    .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
-
-  const segNoRemap = {};
-  const remappedSegs = segsForTbl.map((segObj, sIdx) => {
-    const oldNo = Number(segObj.segment_no);
-    const targetSegNo = sIdx + 1;
-    segNoRemap[oldNo] = targetSegNo;
-    return {
-      segment_id: `${selectedTableId}_SEG_${targetSegNo}`,
-      unit_code: unitPrefix,
-      table_id: selectedTableId,
-      segment_no: targetSegNo,
-      segment_name: segObj.segment_name || `第 ${targetSegNo} 分段`
-    };
+  reencodeHierarchyCodes({
+    targetAreaId: targetTable?.area_code || selectedAreaId,
+    targetTableId: selectedTableId,
+    syncTables: false,
+    syncLocations: true
   });
-
-  const usedLocCodes = new Set(
-    hierLocations
-      .filter(l => (l.table_id !== selectedTableId || l.is_locked) && l.loc_code)
-      .map(l => String(l.loc_code).toUpperCase())
-  );
-
-  const seqBySeg = {};
-  let encodedCount = 0;
-
-  hierLocations = hierLocations.map(l => {
-    if (l.table_id !== selectedTableId) return l;
-
-    const rawSeg = Number(l.segment_no ?? l.row_no) || 0;
-    const mappedSegNo = rawSeg > 0 && segNoRemap[rawSeg] ? segNoRemap[rawSeg] : 0;
-    const rowNoStr = String(mappedSegNo);
-
-    if (l.is_locked && l.loc_code) {
-      return { ...l, row_no: rowNoStr, segment_no: mappedSegNo, is_locked: true };
-    }
-
-    const startSeq = seqBySeg[mappedSegNo] || 1;
-    const picked = findNextAvailableLocCode(selectedTableId, mappedSegNo, usedLocCodes, startSeq);
-    usedLocCodes.add(picked.locCode);
-    seqBySeg[mappedSegNo] = picked.nextSeq;
-    if (picked.locCode !== String(l.loc_code || '').toUpperCase() || rowNoStr !== String(l.row_no || '')) {
-      encodedCount++;
-    }
-
-    return {
-      ...l,
-      row_no: rowNoStr,
-      pos_no: picked.posStr,
-      segment_no: mappedSegNo,
-      loc_code: picked.locCode,
-      is_locked: false
-    };
-  });
-
-  hierSegments = [...otherSegments, ...remappedSegs];
-  if (selectedSegmentNo > 0 && segNoRemap[selectedSegmentNo]) {
-    selectedSegmentNo = segNoRemap[selectedSegmentNo];
-  }
-
-  if (encodedCount === 0) {
-    renderLocationsColumn();
-    showToast('所有未上鎖儲位編碼皆已是最新，無異動');
-    return;
-  }
 
   setHierDirtyState(true);
   renderLocationsColumn();
-  showToast(`已完成【${selectedTableId}】儲位自動編碼（重編 ${encodedCount} 筆），請記得點擊「存檔並更新」`, 'delete');
+  showToast(`已完成【${selectedTableId}】儲位自動編碼，請記得點擊「存檔並更新」`, 'delete');
+}
+
+export function toggleShowVoidLocations() {
+  showVoidLocations = !showVoidLocations;
+  renderLocationsColumn();
 }
 
 // ==========================================
@@ -316,17 +486,22 @@ export function handleAreaDrop(e, targetAreaId) {
   const t = hierTables.find(x => x.table_id === draggingTableId);
   if (t && t.area_code !== targetAreaId) {
     droppedOnParent = true;
+    const oldArea = t.area_code;
     t.area_code = targetAreaId;
     t.segment_no = 0;
     t.is_section_start = 0;
     if (selectedTableId === t.table_id) selectedTableId = null;
     draggingTableId = null;
-    markBatchDirty(`已將盤點表移至區域 ${targetAreaId} 的未分配池 (POOL)`);
+    reencodeHierarchyCodes({ targetAreaId, syncTables: true, syncLocations: true });
+    if (oldArea && oldArea !== targetAreaId) {
+      reencodeHierarchyCodes({ targetAreaId: oldArea, syncTables: true, syncLocations: true });
+    }
+    markBatchDirty(`已將盤點表移至區域 ${targetAreaId} 並重新編碼`);
   }
 }
 
 export function handleTableDragOver(e) {
-  if (!draggingLocCode) return;
+  if (!draggingLocUid) return;
   e.preventDefault();
   e.currentTarget.classList.add('border-warning', 'border-3');
 }
@@ -337,16 +512,21 @@ export function handleTableDragLeave(e) {
 
 export function handleTableDrop(e, targetTableId) {
   e.currentTarget.classList.remove('border-warning', 'border-3');
-  if (!draggingLocCode) return;
+  if (!draggingLocUid) return;
   e.preventDefault();
-  const l = hierLocations.find(x => x.loc_code === draggingLocCode);
-  if (l && l.table_id !== targetTableId) {
+  const l = findLocByKey(draggingLocUid);
+  if (l && l.table_id !== targetTableId && !isLocVoid(l)) {
     droppedOnParent = true;
+    const oldTblId = l.table_id;
     l.table_id = targetTableId;
     l.segment_no = 0;
     l.row_no = '0';
-    draggingLocCode = null;
-    markBatchDirty(`已將儲位移至盤點表 ${targetTableId} 的未分配池 (POOL)`);
+    draggingLocUid = null;
+    reencodeHierarchyCodes({ targetTableId, syncTables: false, syncLocations: true });
+    if (oldTblId && oldTblId !== targetTableId) {
+      reencodeHierarchyCodes({ targetTableId: oldTblId, syncTables: false, syncLocations: true });
+    }
+    markBatchDirty(`已將儲位移至盤點表 ${targetTableId} 並重新編碼`);
   }
 }
 
@@ -367,7 +547,7 @@ function hideHierSearchDropdown() {
 
 function getHierarchySearchMatches() {
   if (!activeHierSearchTarget) {
-    return { active: false, matchedAreaIds: null, matchedTableIds: null, matchedLocCodes: null };
+    return { active: false, matchedAreaIds: null, matchedTableIds: null, matchedLocUids: null };
   }
 
   const tableMap = {};
@@ -375,16 +555,19 @@ function getHierarchySearchMatches() {
 
   const matchedAreaIds = new Set();
   const matchedTableIds = new Set();
-  const matchedLocCodes = new Set();
+  const matchedLocUids = new Set();
 
   const targetDrug = String(activeHierSearchTarget.drugCode || '').trim().toLowerCase();
+  const targetUid = String(activeHierSearchTarget.locUid || '').trim();
   const targetLoc = String(activeHierSearchTarget.locCode || '').trim().toLowerCase();
 
   for (const l of hierLocations) {
+    ensureLocUid(l);
+    const sameUid = targetUid && l.loc_uid === targetUid;
     const sameDrug = targetDrug && String(l.drug_code || '').trim().toLowerCase() === targetDrug;
     const sameLoc = targetLoc && String(l.loc_code || '').trim().toLowerCase() === targetLoc;
-    if (sameDrug || sameLoc) {
-      if (l.loc_code) matchedLocCodes.add(l.loc_code);
+    if (sameUid || sameDrug || sameLoc) {
+      matchedLocUids.add(l.loc_uid);
       if (l.table_id) {
         matchedTableIds.add(l.table_id);
         const tbl = tableMap[l.table_id];
@@ -393,7 +576,7 @@ function getHierarchySearchMatches() {
     }
   }
 
-  return { active: true, matchedAreaIds, matchedTableIds, matchedLocCodes };
+  return { active: true, matchedAreaIds, matchedTableIds, matchedLocUids };
 }
 
 export function onHierSearchInput() {
@@ -420,14 +603,17 @@ export function onHierSearchInput() {
   const candidates = [];
 
   for (const l of hierLocations) {
+    ensureLocUid(l);
     const tbl = tableMap[l.table_id];
     const area = tbl ? areaMap[tbl.area_code] : null;
-    const hay = [l.drug_code, l.drug_name, l.loc_code, tbl?.table_id, tbl?.table_name, area?.area_id, area?.area_name].join(' ').toLowerCase();
+    const voidTag = isLocVoid(l) ? ' [已作廢]' : '';
+    const hay = [l.drug_code, l.drug_name, l.loc_code, l.loc_uid, tbl?.table_id, tbl?.table_name, area?.area_id, area?.area_name, isLocVoid(l) ? '作廢' : '成立'].join(' ').toLowerCase();
 
     if (tokens.every(tok => hay.includes(tok))) {
       candidates.push({
+        locUid: l.loc_uid,
         drugCode: l.drug_code || '',
-        drugName: l.drug_name || '',
+        drugName: (l.drug_name || '') + voidTag,
         locCode: l.loc_code || '',
         tableId: l.table_id || '',
         tableName: tbl?.table_name || l.table_id || '',
@@ -462,6 +648,7 @@ export function selectHierSearchCandidate(index) {
 
   const label = `${item.drugName} (${item.locCode || item.drugCode})`;
   activeHierSearchTarget = {
+    locUid: item.locUid,
     drugCode: item.drugCode,
     locCode: item.locCode,
     tableId: item.tableId,
@@ -557,7 +744,8 @@ export function renderAreasColumn() {
         if (evt.from === evt.to && evt.oldIndex === evt.newIndex) return;
         const orderedIds = Array.from(areaListEl.querySelectorAll('.hier-area-item')).map(el => el.getAttribute('data-area-id'));
         hierAreas.sort((a, b) => orderedIds.indexOf(a.area_id) - orderedIds.indexOf(b.area_id));
-        markBatchDirty('已更新區域排序');
+        reencodeHierarchyCodes({ syncTables: true, syncLocations: true });
+        markBatchDirty('已更新區域排序並重新編碼');
       }
     });
   }
@@ -572,7 +760,6 @@ export function selectHierArea(areaId) {
   renderAreasColumn();
 }
 
-// 單筆即時存檔：區域鎖定切換
 export async function toggleAreaLock(areaId) {
   const a = hierAreas.find(x => x.area_id === areaId);
   if (!a) return;
@@ -596,7 +783,7 @@ export async function toggleAreaLock(areaId) {
 }
 
 // ==========================================
-// 第二層：盤點表（POOL 暫存池 + 分段框 + 取消分段）
+// 第二層：盤點表（POOL 暫存池 + 分段框 + 取消分段 + 挪移自動重編）
 // ==========================================
 export async function createNewTableSegmentBox() {
   if (!selectedAreaId) return alert('請先選擇所屬區域');
@@ -682,6 +869,7 @@ export async function deleteTableSegmentBox(segNo) {
       }
     });
     if (Number(selectedTableSegmentNo) === Number(segNo)) selectedTableSegmentNo = 0;
+    reencodeHierarchyCodes({ targetAreaId: selectedAreaId, syncTables: true, syncLocations: true });
     renderTablesColumn();
     showToast(`已取消分段 ${letter}，盤點表已退回未分配池`);
   } catch (err) {
@@ -733,9 +921,9 @@ export function renderTablesColumn() {
     if (!items.length) return '<div class="text-center text-muted small py-2">無盤點表（可拖拉至此）</div>';
     return items.map(t => {
       const active = t.table_id === selectedTableId;
-      const tblLocs = hierLocations.filter(l => l.table_id === t.table_id);
+      const tblLocs = getActiveLocations().filter(l => l.table_id === t.table_id);
       const locCount = match.active
-        ? tblLocs.filter(l => match.matchedLocCodes.has(l.loc_code)).length
+        ? tblLocs.filter(l => match.matchedLocUids.has(l.loc_uid)).length
         : tblLocs.length;
 
       return `
@@ -840,9 +1028,6 @@ export function renderTablesColumn() {
             });
           });
 
-          const usedTableIds = new Set(
-            hierTables.filter(t => t.is_locked && t.table_id).map(t => String(t.table_id).toUpperCase())
-          );
           hierTables.forEach(t => {
             if (t.area_code !== selectedAreaId) return;
             const curSeg = Number(t.segment_no ?? t.is_section_start) || 0;
@@ -850,20 +1035,6 @@ export function renderTablesColumn() {
               const nextSegNo = oldToNewSegNo[curSeg];
               t.segment_no = nextSegNo;
               t.is_section_start = nextSegNo;
-              if (!t.is_locked) {
-                const newLetter = segNoToLetter(nextSegNo);
-                const rawCode = String(t.table_code || '').trim().toUpperCase();
-                const minorPart = rawCode.length >= 2 ? rawCode.slice(1) : 'A';
-                const candidateCode = `${newLetter}${minorPart}`;
-                const candidateId = `${selectedAreaId}${candidateCode}`;
-                if (!usedTableIds.has(candidateId) || candidateId === t.table_id) {
-                  const oldTblId = t.table_id;
-                  t.table_code = candidateCode;
-                  t.table_id = candidateId;
-                  usedTableIds.add(candidateId);
-                  if (selectedTableId === oldTblId) selectedTableId = candidateId;
-                }
-              }
             }
           });
 
@@ -872,7 +1043,9 @@ export function renderTablesColumn() {
           if (selectedTableSegmentNo > 0 && oldToNewSegNo[selectedTableSegmentNo]) {
             selectedTableSegmentNo = oldToNewSegNo[selectedTableSegmentNo];
           }
-          markBatchDirty('已調整盤點表分段順序');
+
+          reencodeHierarchyCodes({ targetAreaId: selectedAreaId, syncTables: true, syncLocations: true });
+          markBatchDirty('已調整盤點表分段並重新編碼儲位');
         }
       });
     }
@@ -910,7 +1083,8 @@ export function renderTablesColumn() {
           });
           const others = hierTables.filter(t => t.area_code !== selectedAreaId);
           hierTables = [...others, ...newOrderedInArea];
-          markBatchDirty('已更新盤點表分段與排序');
+          reencodeHierarchyCodes({ targetAreaId: selectedAreaId, syncTables: true, syncLocations: true });
+          markBatchDirty('已更新盤點表分段、排序並重新編碼儲位');
         }
       });
     });
@@ -925,7 +1099,6 @@ export function selectHierTable(tableId) {
   renderTablesColumn();
 }
 
-// 單筆即時存檔：盤點表鎖定切換
 export async function toggleTableLock(tableId) {
   const t = hierTables.find(x => x.table_id === tableId);
   if (!t) return;
@@ -948,10 +1121,10 @@ export async function toggleTableLock(tableId) {
   }
 }
 
-// 單筆即時存檔：下拉移動盤點表至其他區域
 export async function moveTableToArea(tableId, newAreaId) {
   const t = hierTables.find(x => x.table_id === tableId);
   if (!t || t.area_code === newAreaId) return;
+  const oldAreaId = t.area_code;
   toggleLoader(true, `移動盤點表 ${tableId}...`);
   try {
     const updated = { ...t, area_code: newAreaId, segment_no: 0, is_section_start: 0 };
@@ -964,8 +1137,11 @@ export async function moveTableToArea(tableId, newAreaId) {
     if (!res || !res.success) return alert('移動失敗：' + (res?.message || '未知錯誤'));
     Object.assign(t, updated);
     if (selectedTableId === tableId) selectedTableId = null;
+    reencodeHierarchyCodes({ targetAreaId: newAreaId, syncTables: true, syncLocations: true });
+    if (oldAreaId) reencodeHierarchyCodes({ targetAreaId: oldAreaId, syncTables: true, syncLocations: true });
+    setHierDirtyState(true);
     renderAreasColumn();
-    showToast(`已將盤點表移至區域 ${newAreaId} 的未分配池 (POOL)`);
+    showToast(`已將盤點表移至區域 ${newAreaId} 並重新編碼，請記得按「存檔並更新」`);
   } catch (err) {
     toggleLoader(false);
     alert('移動異常：' + err.message);
@@ -973,7 +1149,7 @@ export async function moveTableToArea(tableId, newAreaId) {
 }
 
 // ==========================================
-// 第三層：儲位（POOL 暫存池 + 分段框 + 取消分段 + 複製儲位）
+// 第三層：儲位（以 loc_uid 為主鍵，依 loc_code 排序顯示）
 // ==========================================
 export async function createNewSegmentBox() {
   if (!selectedTableId) return alert('請先選擇盤點表');
@@ -1035,6 +1211,7 @@ export async function deleteLocSegmentBox(segNo) {
       }
     });
     if (Number(selectedSegmentNo) === Number(segNo)) selectedSegmentNo = 0;
+    reencodeHierarchyCodes({ targetTableId: selectedTableId, syncTables: false, syncLocations: true });
     renderLocationsColumn();
     showToast(`已取消分段 #${segNo}，儲位已退回未分配池`);
   } catch (err) {
@@ -1048,14 +1225,14 @@ export function selectLocSegment(segNo) {
   renderLocationsColumn();
 }
 
-export async function duplicateLocItem(locCode) {
-  const orig = hierLocations.find(l => l.loc_code === locCode);
+export async function duplicateLocItem(locKey) {
+  const orig = findLocByKey(locKey);
   if (!orig) return;
-  const usedLocSet = new Set(hierLocations.map(l => String(l.loc_code || '').toUpperCase()));
+  const usedLocSet = new Set(getActiveLocations().map(l => String(l.loc_code || '').toUpperCase()));
   const picked = findNextAvailableLocCode(orig.table_id, 0, usedLocSet, 1);
 
   const newLoc = {
-    loc_uid: '', // 留空由後端產生全新永久鍵值
+    loc_uid: generateLocalLocUid(),
     loc_code: picked.locCode,
     unit_code: unitPrefix,
     table_id: orig.table_id,
@@ -1063,6 +1240,7 @@ export async function duplicateLocItem(locCode) {
     pos_no: picked.posStr,
     segment_no: 0,
     is_locked: false,
+    status: '成立',
     drug_code: orig.drug_code,
     drug_name: orig.drug_name,
     monthly_desc: orig.monthly_desc || '',
@@ -1079,7 +1257,7 @@ export async function duplicateLocItem(locCode) {
     });
     toggleLoader(false);
     if (!res || !res.success) return alert('複製失敗：' + (res?.message || '未知錯誤'));
-    newLoc.loc_uid = res.loc_uid || '';
+    newLoc.loc_uid = res.loc_uid || newLoc.loc_uid;
     hierLocations.push(newLoc);
     renderAreasColumn();
     showToast(`已複製儲位至未分配池 (${picked.locCode})`);
@@ -1095,8 +1273,13 @@ export function renderLocationsColumn() {
   if (!container) return;
 
   const tblObj = hierTables.find(t => t.table_id === selectedTableId);
+  const voidCountInTable = hierLocations.filter(l => l.table_id === selectedTableId && isLocVoid(l)).length;
   if (titleEl) {
-    titleEl.innerText = tblObj ? `第三層：POOL、分段框與儲位（${tblObj.table_id} - ${tblObj.table_name}）` : '第三層：POOL、分段框與儲位';
+    const baseTitle = tblObj ? `第三層：POOL、分段框與儲位（${tblObj.table_id} - ${tblObj.table_name}）` : '第三層：POOL、分段框與儲位';
+    titleEl.innerHTML = `
+      <span>${baseTitle}</span>
+      ${selectedTableId && voidCountInTable > 0 ? `<button type="button" class="btn btn-sm ${showVoidLocations ? 'btn-secondary' : 'btn-outline-secondary'} py-0 px-2 ms-2" style="font-size:0.75rem;" onclick="toggleShowVoidLocations()">${showVoidLocations ? '隱藏已作廢' : '顯示已作廢'} (${voidCountInTable})</button>` : ''}
+    `;
   }
 
   if (!selectedTableId) {
@@ -1104,14 +1287,19 @@ export function renderLocationsColumn() {
     return;
   }
 
+  hierLocations.forEach(ensureLocUid);
   const match = getHierarchySearchMatches();
   const segs = hierSegments
     .filter(s => s.table_id === selectedTableId && Number(s.segment_no) > 0)
     .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
   const validSegNos = new Set(segs.map(s => Number(s.segment_no)));
-  const rawTableLocs = hierLocations.filter(l => l.table_id === selectedTableId);
+
+  const rawTableLocs = hierLocations
+    .filter(l => l.table_id === selectedTableId && (showVoidLocations || !isLocVoid(l)))
+    .sort((a, b) => (isLocVoid(a) ? 1 : 0) - (isLocVoid(b) ? 1 : 0) || String(a.loc_code || '').localeCompare(String(b.loc_code || ''), 'en', { numeric: true }));
+
   const tableLocs = match.active
-    ? rawTableLocs.filter(l => match.matchedLocCodes.has(l.loc_code))
+    ? rawTableLocs.filter(l => match.matchedLocUids.has(l.loc_uid))
     : rawTableLocs;
 
   const poolItems = tableLocs.filter(l => {
@@ -1120,31 +1308,39 @@ export function renderLocationsColumn() {
   });
 
   const renderLocRows = (items, displaySegLabel, segNumForBadge) => {
-    return items.map(l => `
-      <tr class="hier-loc-row" data-loc-code="${l.loc_code}">
-        <td class="text-center text-nowrap">
-          <i class="bi bi-grip-vertical loc-drag-handle text-secondary me-1" style="cursor:grab;"></i>
-          <span class="badge ${segNumForBadge === 0 ? 'bg-warning text-dark' : 'bg-info text-dark'}">${displaySegLabel}</span>
-        </td>
-        <td class="fw-bold text-nowrap">
-          <input type="checkbox" class="form-check-input me-1" style="cursor:pointer;" ${selectedHierLocCodes.has(l.loc_code) ? 'checked' : ''} onchange="toggleHierLocCheck('${l.loc_code}', this.checked)">
-          ${l.is_locked ? '<span class="badge bg-dark me-1">🔒</span>' : ''}${l.loc_code}
-        </td>
-        <td class="small text-nowrap">${l.drug_code}</td>
-        <td class="fw-bold">${l.drug_name}</td>
-        <td class="small text-secondary">${[l.monthly_desc, l.drug_remark, l.daily_notice].filter(Boolean).join(' / ') || '-'}</td>
-        <td class="text-center text-nowrap">
-          <div class="d-inline-flex gap-1 align-items-center">
-            <select class="form-select form-select-sm py-0 px-1" style="font-size:0.7rem; width:auto;" onchange="moveLocToTable('${l.loc_code}', this.value)">
-              ${hierTables.map(t => `<option value="${t.table_id}" ${t.table_id === selectedTableId ? 'selected' : ''}>表 ${t.table_id}</option>`).join('')}
-            </select>
-            <button class="btn btn-sm ${l.is_locked ? 'btn-dark' : 'btn-outline-secondary'} py-0 px-1" style="font-size:0.7rem;" title="鎖定/解鎖儲位碼" onclick="toggleLocLock('${l.loc_code}')">${l.is_locked ? '🔒' : '🔓'}</button>
-            <button class="btn btn-sm btn-outline-success py-0 px-1" title="複製儲位至未分配池" onclick="duplicateLocItem('${l.loc_code}')">複</button>
-            <button class="btn btn-sm btn-outline-primary py-0 px-1" onclick="openLocEditModal('${l.loc_code}')">編</button>
-            <button class="btn btn-sm btn-outline-danger py-0 px-1" onclick="deleteLocItem('${l.loc_code}')">刪</button>
-          </div>
-        </td>
-      </tr>`).join('');
+    return items.map(l => {
+      const uid = ensureLocUid(l);
+      const voided = isLocVoid(l);
+      const rowCls = voided ? 'hier-loc-row table-secondary opacity-75' : 'hier-loc-row';
+      const statusBadge = voided ? '<span class="badge bg-secondary ms-1">已作廢</span>' : '';
+      return `
+        <tr class="${rowCls}" data-loc-uid="${uid}" data-loc-code="${l.loc_code || ''}">
+          <td class="text-center text-nowrap">
+            ${!voided ? `<i class="bi bi-grip-vertical loc-drag-handle text-secondary me-1" style="cursor:grab;"></i>` : ''}
+            <span class="badge ${segNumForBadge === 0 ? 'bg-warning text-dark' : 'bg-info text-dark'}">${voided ? '作廢' : displaySegLabel}</span>
+          </td>
+          <td class="fw-bold text-nowrap ${voided ? 'text-decoration-line-through text-muted' : ''}">
+            ${!voided ? `<input type="checkbox" class="form-check-input me-1" style="cursor:pointer;" ${selectedHierLocUids.has(uid) ? 'checked' : ''} onchange="toggleHierLocCheck('${uid}', this.checked)">` : ''}
+            ${l.is_locked ? '<span class="badge bg-dark me-1">🔒</span>' : ''}${l.loc_code || '-'}${statusBadge}
+          </td>
+          <td class="small text-nowrap">${l.drug_code || '-'}</td>
+          <td class="fw-bold">${l.drug_name || '-'}</td>
+          <td class="small text-secondary">${[l.monthly_desc, l.drug_remark, l.daily_notice].filter(Boolean).join(' / ') || '-'}</td>
+          <td class="text-center text-nowrap">
+            <div class="d-inline-flex gap-1 align-items-center">
+              ${!voided ? `
+                <select class="form-select form-select-sm py-0 px-1" style="font-size:0.7rem; width:auto;" onchange="moveLocToTable('${uid}', this.value)">
+                  ${hierTables.map(t => `<option value="${t.table_id}" ${t.table_id === selectedTableId ? 'selected' : ''}>表 ${t.table_id}</option>`).join('')}
+                </select>
+                <button class="btn btn-sm ${l.is_locked ? 'btn-dark' : 'btn-outline-secondary'} py-0 px-1" style="font-size:0.7rem;" title="鎖定/解鎖儲位碼" onclick="toggleLocLock('${uid}')">${l.is_locked ? '🔒' : '🔓'}</button>
+                <button class="btn btn-sm btn-outline-success py-0 px-1" title="複製儲位至未分配池" onclick="duplicateLocItem('${uid}')">複</button>
+              ` : ''}
+              <button class="btn btn-sm btn-outline-primary py-0 px-1" onclick="openLocEditModal('${uid}')">編</button>
+              ${!voided ? `<button class="btn btn-sm btn-outline-danger py-0 px-1" title="${hasBoundDrug(l) ? '作廢儲位（保留歷史紀錄）' : '刪除空白儲位'}" onclick="deleteLocItem('${uid}')">${hasBoundDrug(l) ? '廢' : '刪'}</button>` : ''}
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
   };
 
   const isLocPoolCollapsed = collapsedLocSegs.has(`${selectedTableId}_0`);
@@ -1237,25 +1433,13 @@ export function renderLocationsColumn() {
             });
           });
 
-          const usedLocCodes = new Set(
-            hierLocations.filter(l => l.is_locked && l.loc_code).map(l => String(l.loc_code).toUpperCase())
-          );
           hierLocations.forEach(l => {
-            if (l.table_id !== selectedTableId) return;
+            if (l.table_id !== selectedTableId || isLocVoid(l)) return;
             const curSeg = Number(l.segment_no ?? l.row_no) || 0;
             if (curSeg > 0 && oldToNewSegNo[curSeg]) {
               const nextSegNo = oldToNewSegNo[curSeg];
               l.segment_no = nextSegNo;
               l.row_no = String(nextSegNo);
-              if (!l.is_locked) {
-                const posPart = String(l.pos_no || String(l.loc_code || '').slice(-3) || '001').padStart(3, '0');
-                const candidateCode = `${selectedTableId}${nextSegNo}${posPart}`.toUpperCase();
-                if (!usedLocCodes.has(candidateCode) || candidateCode === l.loc_code) {
-                  l.loc_code = candidateCode;
-                  l.pos_no = posPart;
-                  usedLocCodes.add(candidateCode);
-                }
-              }
             }
           });
 
@@ -1264,7 +1448,8 @@ export function renderLocationsColumn() {
           if (selectedSegmentNo > 0 && oldToNewSegNo[selectedSegmentNo]) {
             selectedSegmentNo = oldToNewSegNo[selectedSegmentNo];
           }
-          markBatchDirty('已調整儲位分段順序');
+          reencodeHierarchyCodes({ targetTableId: selectedTableId, syncTables: false, syncLocations: true });
+          markBatchDirty('已調整儲位分段並重新編碼');
         }
       });
     }
@@ -1276,44 +1461,52 @@ export function renderLocationsColumn() {
         draggable: '.hier-loc-row',
         animation: 150,
         onStart: (evt) => {
-          draggingLocCode = evt.item.getAttribute('data-loc-code');
+          draggingLocUid = evt.item.getAttribute('data-loc-uid');
           droppedOnParent = false;
         },
         onEnd: (evt) => {
-          draggingLocCode = null;
+          draggingLocUid = null;
           if (droppedOnParent) {
             droppedOnParent = false;
             return;
           }
           if (evt.from === evt.to && evt.oldIndex === evt.newIndex) return;
 
-          const newOrderedInTable = [];
+          const orderedUidsInTable = [];
           container.querySelectorAll('.hier-seg-tbody').forEach(box => {
             const sNo = Number(box.getAttribute('data-seg-no')) || 0;
             box.querySelectorAll('.hier-loc-row').forEach(rowEl => {
-              const code = rowEl.getAttribute('data-loc-code');
-              const found = hierLocations.find(x => x.loc_code === code);
-              if (found) {
+              const uid = rowEl.getAttribute('data-loc-uid');
+              const found = findLocByKey(uid);
+              if (found && !isLocVoid(found)) {
                 found.segment_no = sNo;
                 found.row_no = String(sNo);
-                newOrderedInTable.push(found);
+                orderedUidsInTable.push(found.loc_uid);
               }
             });
           });
 
-          const others = hierLocations.filter(l => l.table_id !== selectedTableId);
-          hierLocations = [...others, ...newOrderedInTable];
-          markBatchDirty('已更新儲位分段與排序');
+          const inTableActive = hierLocations.filter(l => l.table_id === selectedTableId && !isLocVoid(l));
+          inTableActive.sort((a, b) => {
+            const ia = orderedUidsInTable.indexOf(a.loc_uid);
+            const ib = orderedUidsInTable.indexOf(b.loc_uid);
+            return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
+          });
+
+          const others = hierLocations.filter(l => !(l.table_id === selectedTableId && !isLocVoid(l)));
+          hierLocations = [...others, ...inTableActive];
+          reencodeHierarchyCodes({ targetTableId: selectedTableId, syncTables: false, syncLocations: true });
+          markBatchDirty('已更新儲位分段、排序並重新編碼');
         }
       });
     });
   }
 }
 
-// 單筆即時存檔：儲位鎖定切換
-export async function toggleLocLock(locCode) {
-  const l = hierLocations.find(x => x.loc_code === locCode);
-  if (!l) return;
+export async function toggleLocLock(locKey) {
+  const l = findLocByKey(locKey);
+  if (!l || isLocVoid(l)) return;
+  ensureLocUid(l);
   const nextLocked = !l.is_locked;
   toggleLoader(true, '更新儲位鎖定狀態...');
   try {
@@ -1326,18 +1519,19 @@ export async function toggleLocLock(locCode) {
     if (!res || !res.success) return alert('更新失敗：' + (res?.message || '未知錯誤'));
     l.is_locked = nextLocked;
     renderLocationsColumn();
-    showToast(nextLocked ? `已鎖定儲位碼 ${locCode}` : `已解除儲位碼 ${locCode} 鎖定`);
+    showToast(nextLocked ? `已鎖定儲位碼 ${l.loc_code}` : `已解除儲位碼 ${l.loc_code} 鎖定`);
   } catch (err) {
     toggleLoader(false);
     alert('更新異常：' + err.message);
   }
 }
 
-// 單筆即時存檔：下拉移動儲位至其他盤點表
-export async function moveLocToTable(locCode, newTableId) {
-  const l = hierLocations.find(x => x.loc_code === locCode);
-  if (!l || l.table_id === newTableId) return;
-  toggleLoader(true, `移動儲位 ${locCode}...`);
+export async function moveLocToTable(locKey, newTableId) {
+  const l = findLocByKey(locKey);
+  if (!l || l.table_id === newTableId || isLocVoid(l)) return;
+  ensureLocUid(l);
+  const oldTableId = l.table_id;
+  toggleLoader(true, `移動儲位 ${l.loc_code}...`);
   try {
     const updated = { ...l, table_id: newTableId, segment_no: 0, row_no: '0' };
     const res = await fetchBackend('saveLocationRecord', {
@@ -1348,8 +1542,11 @@ export async function moveLocToTable(locCode, newTableId) {
     toggleLoader(false);
     if (!res || !res.success) return alert('移動失敗：' + (res?.message || '未知錯誤'));
     Object.assign(l, updated);
+    reencodeHierarchyCodes({ targetTableId: newTableId, syncTables: false, syncLocations: true });
+    if (oldTableId) reencodeHierarchyCodes({ targetTableId: oldTableId, syncTables: false, syncLocations: true });
+    setHierDirtyState(true);
     renderAreasColumn();
-    showToast(`已將儲位移至盤點表 ${newTableId} 的未分配池 (POOL)`);
+    showToast(`已將儲位移至盤點表 ${newTableId} 並重新編碼，請記得按「存檔並更新」`);
   } catch (err) {
     toggleLoader(false);
     alert('移動異常：' + err.message);
@@ -1357,7 +1554,7 @@ export async function moveLocToTable(locCode, newTableId) {
 }
 
 // ==========================================
-// Modals（區域 / 盤點表 / 儲位 — 單筆即時存檔，無異動不更新）
+// Modals（區域 / 盤點表 / 儲位）
 // ==========================================
 export function syncAreaIdPreview() {
   const code = (document.getElementById('a-area-code')?.value || '').trim().toUpperCase();
@@ -1601,7 +1798,7 @@ export async function submitTableEdit() {
 }
 
 export async function deleteTableItem(tableId) {
-  if (hierLocations.some(l => l.table_id === tableId)) return alert('此盤點表底下尚有儲位，請先移走或刪除儲位');
+  if (getActiveLocations().some(l => l.table_id === tableId)) return alert('此盤點表底下尚有有效儲位，請先移走或作廢儲位');
   if (!confirm(`確定要刪除盤點表「${tableId}」嗎？`)) return;
 
   toggleLoader(true, `正在刪除盤點表 ${tableId}...`);
@@ -1621,22 +1818,44 @@ export async function deleteTableItem(tableId) {
   }
 }
 
-export function openLocEditModal(locCode = '') {
-  if (!selectedTableId && !locCode) return alert('請先選擇盤點表');
-  const existing = locCode ? hierLocations.find(l => l.loc_code === locCode) : null;
+export function openLocEditModal(locKey = '') {
+  if (!selectedTableId && !locKey) return alert('請先選擇盤點表');
+  const existing = locKey ? findLocByKey(locKey) : null;
+  if (existing) ensureLocUid(existing);
+
   const tblId = existing ? existing.table_id : selectedTableId;
   const defaultSeg = existing ? (Number(existing.segment_no ?? existing.row_no) || 0) : (Number(selectedSegmentNo) || 0);
-  const usedLocSet = new Set(hierLocations.map(l => String(l.loc_code || '').toUpperCase()));
+  const usedLocSet = new Set(getActiveLocations().map(l => String(l.loc_code || '').toUpperCase()));
   const suggestedCode = existing ? existing.loc_code : findNextAvailableLocCode(tblId, defaultSeg, usedLocSet, 1).locCode;
 
-  document.getElementById('l-editing-code').value = existing ? existing.loc_code : '';
+  const isBound = !!(existing && hasBoundDrug(existing));
+
+  document.getElementById('l-editing-code').value = existing ? (existing.loc_uid || existing.loc_code || '') : '';
   document.getElementById('l-table-id').value = tblId;
   document.getElementById('l-loc-code').value = suggestedCode;
   document.getElementById('l-segment-no').value = defaultSeg;
   document.getElementById('l-is-locked').checked = existing ? !!existing.is_locked : false;
-  document.getElementById('l-drug-search').value = existing ? `${existing.drug_code} - ${existing.drug_name}` : '';
-  document.getElementById('l-drug-code').value = existing ? existing.drug_code : '';
-  document.getElementById('l-drug-name').value = existing ? existing.drug_name : '';
+
+  const searchInput = document.getElementById('l-drug-search');
+  const codeInput = document.getElementById('l-drug-code');
+  const nameInput = document.getElementById('l-drug-name');
+
+  if (searchInput) {
+    searchInput.value = existing ? `${existing.drug_code} - ${existing.drug_name}` : '';
+    searchInput.disabled = isBound;
+    searchInput.placeholder = isBound ? '此儲位已綁定藥品，不可更換其他藥品' : '輸入關鍵字篩選藥品主檔...';
+  }
+  if (codeInput) {
+    codeInput.value = existing ? existing.drug_code : '';
+    codeInput.readOnly = isBound;
+    codeInput.classList.toggle('bg-light', isBound);
+  }
+  if (nameInput) {
+    nameInput.value = existing ? existing.drug_name : '';
+    nameInput.readOnly = isBound;
+    nameInput.classList.toggle('bg-light', isBound);
+  }
+
   document.getElementById('l-monthly-desc').value = existing ? existing.monthly_desc : '';
   document.getElementById('l-drug-remark').value = existing ? existing.drug_remark : '';
   document.getElementById('l-daily-notice').value = existing ? existing.daily_notice : '';
@@ -1691,9 +1910,8 @@ export function pickDrugFromMaster(code, name) {
   if (nameEl) nameEl.value = name || '';
   if (searchEl) searchEl.value = code ? `${code} - ${name || ''}` : (name || '');
 
-  // 若新增儲位且藥品備註欄尚未輸入，自動帶入同 drug_code 的既有備註
-  const editingCode = (document.getElementById('l-editing-code')?.value || '').trim().toUpperCase();
-  if (!editingCode && remarkEl && !remarkEl.value.trim() && code) {
+  const editingKey = (document.getElementById('l-editing-code')?.value || '').trim();
+  if (!editingKey && remarkEl && !remarkEl.value.trim() && code) {
     const matchedLoc = hierLocations.find(
       l => String(l.drug_code || '').trim().toUpperCase() === String(code).trim().toUpperCase() &&
            String(l.drug_remark || '').trim() !== ''
@@ -1715,13 +1933,16 @@ export function pickDrugFromMasterByIndex(idx) {
 }
 
 export async function submitLocEdit() {
-  const editingCode = document.getElementById('l-editing-code').value.trim().toUpperCase();
+  const editingKey = document.getElementById('l-editing-code').value.trim();
+  const existing = editingKey ? findLocByKey(editingKey) : null;
+  if (existing) ensureLocUid(existing);
+
   const tblId = document.getElementById('l-table-id').value.trim().toUpperCase();
   const newLocCode = document.getElementById('l-loc-code').value.trim().toUpperCase();
   const inputSegNo = Number(document.getElementById('l-segment-no').value) || 0;
   const isLocked = !!document.getElementById('l-is-locked').checked;
-  const drugCode = document.getElementById('l-drug-code').value.trim();
-  const drugName = document.getElementById('l-drug-name').value.trim();
+  let drugCode = document.getElementById('l-drug-code').value.trim();
+  let drugName = document.getElementById('l-drug-name').value.trim();
   const monthlyDesc = document.getElementById('l-monthly-desc').value.trim();
   const drugRemark = document.getElementById('l-drug-remark').value.trim();
   const dailyNotice = document.getElementById('l-daily-notice').value.trim();
@@ -1729,9 +1950,21 @@ export async function submitLocEdit() {
   if (!newLocCode) return alert('請輸入儲位碼');
   if (!drugCode || !drugName) return alert('請填寫或從藥品主檔選取藥品代碼與藥品名稱');
 
+  // 已綁定藥品的 loc_uid 禁止更換為其他藥品
+  if (existing && hasBoundDrug(existing)) {
+    const boundCode = String(existing.drug_code || '').trim();
+    const boundName = String(existing.drug_name || '').trim();
+    if (boundCode && boundCode.toUpperCase() !== drugCode.toUpperCase()) {
+      return alert(`❌ 此儲位已綁定藥品「${boundCode} - ${boundName}」，不可更換為其他藥品！\n若不再使用請改為作廢（留存歷史紀錄）。`);
+    }
+    drugCode = boundCode;
+    drugName = boundName;
+  }
+
   const dup = hierLocations.find(l =>
+    !isLocVoid(l) &&
     String(l.loc_code || '').toUpperCase() === newLocCode &&
-    String(l.loc_code || '').toUpperCase() !== editingCode
+    String(l.loc_uid || '') !== String(existing?.loc_uid || '')
   );
   if (dup) {
     return alert(`❌ 儲位碼重複！\n「${newLocCode}」已被藥品【${dup.drug_code} - ${dup.drug_name}】使用（盤點表：${dup.table_id}），請更換其他編號。`);
@@ -1740,7 +1973,7 @@ export async function submitLocEdit() {
   let targetTableId = tblId;
   let targetSegNo = inputSegNo;
 
-  if (newLocCode !== editingCode) {
+  if (existing && newLocCode !== String(existing.loc_code || '').toUpperCase()) {
     const sortedTables = [...hierTables].sort((a, b) => (b.table_id || '').length - (a.table_id || '').length);
     const matchedTbl = sortedTables.find(t => t.table_id && newLocCode.startsWith(t.table_id.toUpperCase()));
     if (matchedTbl) {
@@ -1751,10 +1984,6 @@ export async function submitLocEdit() {
       }
     }
   }
-
-  const existing = editingCode
-    ? hierLocations.find(l => String(l.loc_code || '').toUpperCase() === editingCode)
-    : null;
 
   if (existing) {
     const isUnchanged =
@@ -1790,7 +2019,7 @@ export async function submitLocEdit() {
   }
 
   const locPayload = {
-    loc_uid: existing ? (existing.loc_uid || '') : '',
+    loc_uid: existing ? ensureLocUid(existing) : generateLocalLocUid(),
     loc_code: newLocCode,
     unit_code: unitPrefix,
     table_id: targetTableId,
@@ -1798,6 +2027,7 @@ export async function submitLocEdit() {
     pos_no: newLocCode.slice(-3) || existing?.pos_no || '001',
     segment_no: targetSegNo,
     is_locked: isLocked,
+    status: existing ? (existing.status || '成立') : '成立',
     drug_code: drugCode,
     drug_name: drugName,
     monthly_desc: monthlyDesc,
@@ -1809,7 +2039,7 @@ export async function submitLocEdit() {
   try {
     const res = await fetchBackend('saveLocationRecord', {
       unitCode: unitPrefix,
-      oldLocCode: editingCode,
+      oldLocCode: existing?.loc_code || '',
       location: locPayload,
       autoSegment: autoSegPayload
     });
@@ -1821,7 +2051,6 @@ export async function submitLocEdit() {
     if (existing) Object.assign(existing, locPayload);
     else hierLocations.push(locPayload);
 
-    // 同步前端目前載入中所有相同 drug_code 儲位的藥品備註
     const targetDrugKey = drugCode.trim().toUpperCase();
     if (targetDrugKey) {
       hierLocations.forEach(item => {
@@ -1840,26 +2069,42 @@ export async function submitLocEdit() {
   }
 }
 
-export async function deleteLocItem(locCode) {
-  if (!confirm(`確定要刪除儲位「${locCode}」嗎？`)) return;
-  const target = hierLocations.find(l => l.loc_code === locCode);
-  toggleLoader(true, `正在刪除儲位 ${locCode}...`);
+export async function deleteLocItem(locKey) {
+  const target = findLocByKey(locKey);
+  if (!target) return;
+  const uid = ensureLocUid(target);
+  const bound = hasBoundDrug(target);
+
+  const confirmMsg = bound
+    ? `⚠️ 儲位「${target.loc_code}」（已綁定藥品：${target.drug_code} - ${target.drug_name}）不可直接刪除。\n確定要將此儲位改為「作廢」並留存於後台供歷史查詢嗎？`
+    : `確定要刪除空白儲位「${target.loc_code}」嗎？`;
+  if (!confirm(confirmMsg)) return;
+
+  toggleLoader(true, bound ? `正在作廢儲位 ${target.loc_code}...` : `正在刪除儲位 ${target.loc_code}...`);
   try {
     const res = await fetchBackend('deleteLocationRecord', {
       unitCode: unitPrefix,
-      locCode,
-      locUid: target?.loc_uid || ''
+      locCode: target.loc_code,
+      locUid: uid
     });
     toggleLoader(false);
-    if (!res || !res.success) return alert('刪除儲位失敗：' + (res?.message || '未知錯誤'));
+    if (!res || !res.success) return alert('操作失敗：' + (res?.message || '未知錯誤'));
 
-    hierLocations = hierLocations.filter(l => l.loc_code !== locCode);
-    selectedHierLocCodes.delete(locCode);
-    renderAreasColumn();
-    showToast(`✅ 已刪除儲位 ${locCode}`);
+    if (bound || res.action === 'voided') {
+      target.status = '作廢';
+      target.is_locked = false;
+      selectedHierLocUids.delete(uid);
+      renderAreasColumn();
+      showToast(`✅ 已將儲位 ${target.loc_code} 標記為「作廢」並留存歷史紀錄`);
+    } else {
+      hierLocations = hierLocations.filter(l => l.loc_uid !== uid);
+      selectedHierLocUids.delete(uid);
+      renderAreasColumn();
+      showToast(`✅ 已刪除空白儲位 ${target.loc_code}`);
+    }
   } catch (err) {
     toggleLoader(false);
-    alert('刪除儲位異常：' + err.message);
+    alert('操作異常：' + err.message);
   }
 }
 
@@ -1869,14 +2114,14 @@ function syncHierBatchMoveUI() {
   const tblSel = document.getElementById('hier-batch-target-table');
   if (!bar || !countBadge) return;
 
-  const validCodesInCurrentTable = new Set(
-    hierLocations.filter(l => l.table_id === selectedTableId).map(l => l.loc_code)
+  const validUidsInCurrentTable = new Set(
+    getActiveLocations().filter(l => l.table_id === selectedTableId).map(l => ensureLocUid(l))
   );
-  for (const c of Array.from(selectedHierLocCodes)) {
-    if (!validCodesInCurrentTable.has(c)) selectedHierLocCodes.delete(c);
+  for (const uid of Array.from(selectedHierLocUids)) {
+    if (!validUidsInCurrentTable.has(uid)) selectedHierLocUids.delete(uid);
   }
 
-  const cnt = selectedHierLocCodes.size;
+  const cnt = selectedHierLocUids.size;
   countBadge.innerText = `已選 ${cnt} 個儲位`;
   bar.classList.toggle('d-none', cnt === 0 || !selectedTableId);
 
@@ -1907,30 +2152,33 @@ export function syncHierBatchTargetSegments() {
   segSel.innerHTML = opts;
 }
 
-export function toggleHierLocCheck(locCode, checked) {
-  if (checked) selectedHierLocCodes.add(locCode);
-  else selectedHierLocCodes.delete(locCode);
+export function toggleHierLocCheck(locUid, checked) {
+  if (checked) selectedHierLocUids.add(locUid);
+  else selectedHierLocUids.delete(locUid);
   syncHierBatchMoveUI();
 }
 
 export function toggleSelectAllHierLocs(selectAll) {
   if (!selectedTableId) return;
-  const locs = hierLocations.filter(l => l.table_id === selectedTableId);
-  if (selectAll) locs.forEach(l => selectedHierLocCodes.add(l.loc_code));
-  else selectedHierLocCodes.clear();
+  const locs = getActiveLocations().filter(l => l.table_id === selectedTableId);
+  if (selectAll) locs.forEach(l => selectedHierLocUids.add(ensureLocUid(l)));
+  else selectedHierLocUids.clear();
   syncHierBatchMoveUI();
   renderLocationsColumn();
 }
 
 export function batchMoveSelectedHierLocs() {
-  if (!selectedHierLocCodes.size) return alert('請先勾選要移動的儲位');
+  if (!selectedHierLocUids.size) return alert('請先勾選要移動的儲位');
   const targetTblId = document.getElementById('hier-batch-target-table')?.value;
   const targetSegNo = Number(document.getElementById('hier-batch-target-seg')?.value) || 0;
   if (!targetTblId) return alert('請選擇目標盤點表');
 
+  const oldTableId = selectedTableId;
   let movedCount = 0;
+
   hierLocations.forEach(l => {
-    if (l.table_id === selectedTableId && selectedHierLocCodes.has(l.loc_code)) {
+    ensureLocUid(l);
+    if (!isLocVoid(l) && selectedHierLocUids.has(l.loc_uid)) {
       if (l.table_id !== targetTblId || Number(l.segment_no ?? l.row_no) !== targetSegNo) {
         l.table_id = targetTblId;
         l.segment_no = targetSegNo;
@@ -1940,93 +2188,79 @@ export function batchMoveSelectedHierLocs() {
     }
   });
 
-  selectedHierLocCodes.clear();
+  selectedHierLocUids.clear();
   syncHierBatchMoveUI();
   if (movedCount === 0) {
     showToast('所選儲位已在目標位置，無異動');
     return;
   }
-  markBatchDirty(`已批次移動 ${movedCount} 個儲位至 ${targetTblId}`);
+
+  reencodeHierarchyCodes({ targetTableId: targetTblId, syncTables: false, syncLocations: true });
+  if (oldTableId && oldTableId !== targetTblId) {
+    reencodeHierarchyCodes({ targetTableId: oldTableId, syncTables: false, syncLocations: true });
+  }
+  markBatchDirty(`已批次移動 ${movedCount} 個儲位至 ${targetTblId} 並重新編碼`);
 }
 
+/**
+ * 取消所有鎖定：
+ * 只要區域、盤點表或儲位屬於 BFY 或 BFZ 開頭（含旗下所有子項目），一律維持鎖定不解開
+ */
 export async function unlockAllHierarchyExceptProtected() {
-  const protectedAreas = new Set(['BFY', 'BFZ']);
-
   const ok = confirm(
     '⚠️ 確定要取消所有區域的鎖定嗎？\n\n' +
-    '• 系統將解開所有「區域、盤點表、儲位」的鎖頭\n' +
-    '• 只有 BFY 與 BFZ 兩個區域會維持原本鎖定狀態，不會解開\n' +
+    '• 系統將解開其餘區域、盤點表、儲位的鎖頭\n' +
+    '• 凡是 BFY 與 BFZ 開頭的區域，以及旗下所有盤點表與儲位，一律保留鎖定不會解開\n' +
     '• 確認後將直接存檔並更新至資料庫'
   );
   if (!ok) return;
 
-  const isProtectedAreaCode = (code) => {
-    const c = String(code || '').trim().toUpperCase();
-    return protectedAreas.has(c);
-  };
-
-  // 建立受保護（BFY / BFZ）的 area_id 與 table_id 集合
-  const protectedAreaIds = new Set();
-  for (const a of (hierAreas || [])) {
-    if (isProtectedAreaCode(a.area_code) || isProtectedAreaCode(a.area_id)) {
-      protectedAreaIds.add(String(a.area_id || '').trim().toUpperCase());
-    }
-  }
-
-  const protectedTableIds = new Set();
-  for (const t of (hierTables || [])) {
-    const aCode = String(t.area_code || '').trim().toUpperCase();
-    const tId = String(t.table_id || '').trim().toUpperCase();
-    if (protectedAreaIds.has(aCode) || isProtectedAreaCode(aCode) || tId.startsWith('BFY') || tId.startsWith('BFZ')) {
-      protectedTableIds.add(tId);
-    }
-  }
+  const protectedAreaIds = getProtectedAreaIdsSet();
+  const protectedTableIds = getProtectedTableIdsSet(protectedAreaIds);
 
   let unlockedAreaCount = 0;
   let unlockedTableCount = 0;
   let unlockedLocCount = 0;
 
-  // 1. 區域解鎖（排除 BFY / BFZ）
   for (const a of (hierAreas || [])) {
-    const aId = String(a.area_id || '').trim().toUpperCase();
-    if (protectedAreaIds.has(aId) || isProtectedAreaCode(a.area_code)) continue;
-    if (Number(a.is_locked) === 1 || a.is_locked === true) {
-      a.is_locked = 0;
+    if (isProtectedArea(a)) continue;
+    if (a.is_locked) {
+      a.is_locked = false;
       unlockedAreaCount++;
     }
   }
 
-  // 2. 盤點表解鎖（排除 BFY / BFZ 底下）
   for (const t of (hierTables || [])) {
-    const tId = String(t.table_id || '').trim().toUpperCase();
-    if (protectedTableIds.has(tId)) continue;
-    if (Number(t.is_locked) === 1 || t.is_locked === true) {
-      t.is_locked = 0;
+    if (isProtectedTable(t, protectedAreaIds)) continue;
+    if (t.is_locked) {
+      t.is_locked = false;
       unlockedTableCount++;
     }
   }
 
-  // 3. 儲位解鎖（排除 BFY / BFZ 底下）
   for (const l of (hierLocations || [])) {
-    const tId = String(l.table_id || '').trim().toUpperCase();
-    const lCode = String(l.loc_code || '').trim().toUpperCase();
-    if (protectedTableIds.has(tId) || lCode.startsWith('BFY') || lCode.startsWith('BFZ')) continue;
-    if (Number(l.is_locked) === 1 || l.is_locked === true) {
-      l.is_locked = 0;
+    ensureLocUid(l);
+    if (isProtectedLocation(l, protectedTableIds)) continue;
+    if (l.is_locked) {
+      l.is_locked = false;
       unlockedLocCount++;
     }
   }
 
   if (unlockedAreaCount === 0 && unlockedTableCount === 0 && unlockedLocCount === 0) {
-    showToast('目前除了 BFY 與 BFZ 外，沒有其他已鎖定的項目');
+    showToast('目前除了 BFY / BFZ 開頭及旗下項目外，沒有其他已鎖定的項目');
     return;
   }
 
   toggleLoader(true, '正在取消所有鎖定並更新資料庫...');
   try {
+    const tablesPayload = hierTables.map(t => ({
+      ...t,
+      is_section_start: Number(t.segment_no ?? t.is_section_start) || 0
+    }));
     const res = await fetchBackend('saveFullHierarchy', {
       areas: JSON.stringify(hierAreas || []),
-      tables: JSON.stringify(hierTables || []),
+      tables: JSON.stringify(tablesPayload),
       locations: JSON.stringify(hierLocations || []),
       segments: JSON.stringify(hierSegments || [])
     });
@@ -2035,10 +2269,9 @@ export async function unlockAllHierarchyExceptProtected() {
       return alert('取消鎖定存檔失敗：' + (res?.message || '未知錯誤'));
     }
 
-    if (typeof renderHierarchy === 'function') renderHierarchy();
-    else if (typeof loadHierarchyData === 'function') loadHierarchyData();
-
-    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（BFY / BFZ 已保留）`);
+    setHierDirtyState(false);
+    renderAreasColumn();
+    showToast(`已取消鎖定：區域 ${unlockedAreaCount}、盤點表 ${unlockedTableCount}、儲位 ${unlockedLocCount}（BFY / BFZ 旗下已保留）`);
   } catch (err) {
     toggleLoader(false);
     alert('取消鎖定異常：' + err.message);
