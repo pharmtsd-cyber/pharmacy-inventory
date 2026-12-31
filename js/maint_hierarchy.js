@@ -934,37 +934,49 @@ export function renderTablesColumn() {
   const tblListEl = document.getElementById('hier-table-list');
   if (!tblListEl) return;
 
-  if (!selectedAreaId) {
-    tblListEl.innerHTML = '<div class="text-center text-muted small py-4">請先於左側選擇區域</div>';
-    selectedTableId = null;
-    renderLocationsColumn();
-    return;
+  const match = getHierarchySearchMatches();
+  const allVisibleTables = match.active
+    ? hierTables.filter(t => match.matchedTableIds.has(t.table_id))
+    : [...hierTables];
+
+  const areaValidSegMap = new Map();
+  for (const a of hierAreas) {
+    const aId = String(a.area_id || '').toUpperCase();
+    const segKey = `${AREA_SEG_PREFIX}${aId}`;
+    const validNos = new Set(
+      hierSegments
+        .filter(s => s.table_id === segKey && Number(s.segment_no) > 0)
+        .map(s => Number(s.segment_no))
+    );
+    areaValidSegMap.set(aId, validNos);
   }
 
-  const match = getHierarchySearchMatches();
-  const rawAreaTables = hierTables.filter(t => t.area_code === selectedAreaId);
-  const areaTables = match.active
-    ? rawAreaTables.filter(t => match.matchedTableIds.has(t.table_id))
-    : rawAreaTables;
+  // 全域未分配暫存池（跨所有區域）
+  const poolTables = allVisibleTables.filter(t => {
+    const aId = String(t.area_code || '').toUpperCase();
+    const sNo = Number(t.segment_no ?? t.is_section_start) || 0;
+    const validNos = areaValidSegMap.get(aId);
+    return sNo === 0 || !validNos || !validNos.has(sNo);
+  });
+
+  const areaTables = selectedAreaId
+    ? allVisibleTables.filter(t => String(t.area_code || '').toUpperCase() === String(selectedAreaId).toUpperCase())
+    : allVisibleTables;
 
   if (areaTables.length > 0 && (!selectedTableId || !areaTables.some(t => t.table_id === selectedTableId))) {
     selectedTableId = areaTables[0].table_id;
-  } else if (areaTables.length === 0) {
+  } else if (areaTables.length === 0 && !poolTables.some(t => t.table_id === selectedTableId)) {
     selectedTableId = null;
   }
 
-  const segKey = `${AREA_SEG_PREFIX}${selectedAreaId}`;
-  const segs = hierSegments
-    .filter(s => s.table_id === segKey && Number(s.segment_no) > 0)
-    .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
-  const validSegNos = new Set(segs.map(s => Number(s.segment_no)));
+  const segKey = selectedAreaId ? `${AREA_SEG_PREFIX}${selectedAreaId}` : '';
+  const segs = selectedAreaId
+    ? hierSegments
+        .filter(s => s.table_id === segKey && Number(s.segment_no) > 0)
+        .sort((a, b) => Number(a.segment_no) - Number(b.segment_no))
+    : [];
 
-  const poolTables = areaTables.filter(t => {
-    const sNo = Number(t.segment_no ?? t.is_section_start) || 0;
-    return sNo === 0 || !validSegNos.has(sNo);
-  });
-
-  const renderTableCards = (items) => {
+  const renderTableCards = (items, isGlobalPool = false) => {
     if (!items.length) return '<div class="text-center text-muted small py-2">無盤點表（可拖拉至此）</div>';
     return items.map(t => {
       const active = t.table_id === selectedTableId;
@@ -972,6 +984,7 @@ export function renderTablesColumn() {
       const locCount = match.active
         ? tblLocs.filter(l => match.matchedLocUids.has(l.loc_uid)).length
         : tblLocs.length;
+      const curAreaId = String(t.area_code || selectedAreaId || '').toUpperCase();
 
       return `
         <div class="list-group-item list-group-item-action p-2 hier-table-item ${active ? 'active bg-academic border-academic' : ''}"
@@ -984,13 +997,14 @@ export function renderTablesColumn() {
             <div class="d-flex align-items-center gap-1 text-truncate">
               <i class="bi bi-grip-vertical table-drag-handle opacity-75" style="cursor:grab;"></i>
               <span class="badge ${active ? 'bg-light text-dark' : 'bg-secondary'} me-1">${t.is_locked ? '🔒 ' : ''}${t.table_id}</span>
+              ${isGlobalPool ? `<span class="badge ${active ? 'bg-warning text-dark' : 'bg-info text-dark'} me-1">${curAreaId || '-'}</span>` : ''}
               <span class="fw-bold text-truncate">${t.table_name}</span>
             </div>
             <span class="badge ${active ? 'bg-light text-dark' : 'bg-light text-dark border'}">${locCount} 儲</span>
           </div>
           <div class="d-flex justify-content-between align-items-center mt-1 ps-3">
             <select class="form-select form-select-sm py-0 px-1" style="font-size:0.7rem; width:auto;" onclick="event.stopPropagation()" onchange="moveTableToArea('${t.table_id}', this.value)">
-              ${hierAreas.map(a => `<option value="${a.area_id}" ${a.area_id === selectedAreaId ? 'selected' : ''}>移至 ${a.area_id}</option>`).join('')}
+              ${hierAreas.map(a => `<option value="${a.area_id}" ${a.area_id === curAreaId ? 'selected' : ''}>移至 ${a.area_id}</option>`).join('')}
             </select>
             <div onclick="event.stopPropagation()">
               <button class="btn btn-sm ${t.is_locked ? 'btn-dark' : (active ? 'btn-outline-light' : 'btn-outline-secondary')} py-0 px-1" title="鎖定/解鎖盤點表編號" onclick="toggleTableLock('${t.table_id}')">${t.is_locked ? '🔒' : '🔓'}</button>
@@ -1002,23 +1016,23 @@ export function renderTablesColumn() {
     }).join('');
   };
 
-  const isPoolCollapsed = collapsedTableSegs.has(`${selectedAreaId}_0`);
+  const isPoolCollapsed = collapsedTableSegs.has('GLOBAL_0');
   const poolHtml = `
     <div class="card border ${selectedTableSegmentNo === 0 ? 'border-warning border-2' : 'border-warning'} mb-2 shadow-xs">
       <div class="card-header py-1 px-2 d-flex justify-content-between align-items-center bg-warning bg-opacity-25" style="cursor:pointer;" onclick="selectTableSegment(0)">
         <div class="fw-bold small text-dark d-flex align-items-center gap-1">
           <button type="button" class="btn btn-sm btn-link text-dark p-0 text-decoration-none fw-bold" style="width:18px;" onclick="event.stopPropagation(); toggleTableSegCollapse(0)" title="收合/展開">${isPoolCollapsed ? '▸' : '▾'}</button>
-          <span class="badge bg-warning text-dark">POOL</span>
-          <span>未分配暫存池 (${poolTables.length})</span>
+          <span class="badge bg-warning text-dark">全域 POOL</span>
+          <span>全區未分配暫存池 (${poolTables.length})</span>
         </div>
         <span class="small ${selectedTableSegmentNo === 0 ? 'text-dark fw-bold' : 'text-muted'}">${selectedTableSegmentNo === 0 ? '● 新增目標' : ''}</span>
       </div>
       <div class="list-group list-group-flush hier-tbl-seg-list ${isPoolCollapsed ? 'd-none' : ''}" data-seg-no="0">
-        ${renderTableCards(poolTables)}
+        ${renderTableCards(poolTables, true)}
       </div>
     </div>`;
 
-  const segsHtml = segs.length
+  const segsHtml = (selectedAreaId && segs.length > 0)
     ? `<div id="hier-tbl-segs-wrapper">` + segs.map((seg, idx) => {
         const sNo = Number(seg.segment_no);
         const letter = segNoToLetter(idx + 1);
@@ -1039,7 +1053,7 @@ export function renderTablesColumn() {
               </div>
             </div>
             <div class="list-group list-group-flush hier-tbl-seg-list ${isCol ? 'd-none' : ''}" data-seg-no="${sNo}">
-              ${renderTableCards(itemsInSeg)}
+              ${renderTableCards(itemsInSeg, false)}
             </div>
           </div>`;
       }).join('') + `</div>`
@@ -1049,7 +1063,7 @@ export function renderTablesColumn() {
 
   if (window.Sortable && !match.active) {
     const tblSegsWrapper = tblListEl.querySelector('#hier-tbl-segs-wrapper');
-    if (tblSegsWrapper) {
+    if (tblSegsWrapper && selectedAreaId) {
       new window.Sortable(tblSegsWrapper, {
         handle: '.tbl-seg-drag-handle',
         draggable: '.hier-tbl-seg-card',
@@ -1115,22 +1129,45 @@ export function renderTablesColumn() {
           }
           if (evt.from === evt.to && evt.oldIndex === evt.newIndex) return;
 
-          const newOrderedInArea = [];
-          tblListEl.querySelectorAll('.hier-tbl-seg-list').forEach(box => {
-            const sNo = Number(box.getAttribute('data-seg-no')) || 0;
-            box.querySelectorAll('.hier-table-item').forEach(itemEl => {
+          const targetBoxSegNo = Number(listEl.getAttribute('data-seg-no')) || 0;
+          const affectedAreas = new Set();
+
+          if (targetBoxSegNo === 0) {
+            listEl.querySelectorAll('.hier-table-item').forEach(itemEl => {
               const id = itemEl.getAttribute('data-table-id');
               const found = hierTables.find(t => t.table_id === id);
               if (found) {
-                found.segment_no = sNo;
-                found.is_section_start = sNo;
-                newOrderedInArea.push(found);
+                found.segment_no = 0;
+                found.is_section_start = 0;
+                if (found.area_code) affectedAreas.add(String(found.area_code).toUpperCase());
               }
             });
-          });
-          const others = hierTables.filter(t => t.area_code !== selectedAreaId);
-          hierTables = [...others, ...newOrderedInArea];
-          reencodeHierarchyCodes({ targetAreaId: selectedAreaId, syncTables: true, syncLocations: true });
+          } else if (selectedAreaId) {
+            const newOrderedInArea = [];
+            tblListEl.querySelectorAll('.hier-tbl-seg-list').forEach(box => {
+              const sNo = Number(box.getAttribute('data-seg-no')) || 0;
+              if (sNo === 0) return;
+              box.querySelectorAll('.hier-table-item').forEach(itemEl => {
+                const id = itemEl.getAttribute('data-table-id');
+                const found = hierTables.find(t => t.table_id === id);
+                if (found) {
+                  const prevArea = found.area_code;
+                  found.area_code = selectedAreaId;
+                  found.segment_no = sNo;
+                  found.is_section_start = sNo;
+                  newOrderedInArea.push(found);
+                  affectedAreas.add(String(selectedAreaId).toUpperCase());
+                  if (prevArea) affectedAreas.add(String(prevArea).toUpperCase());
+                }
+              });
+            });
+            const others = hierTables.filter(t => t.area_code !== selectedAreaId);
+            hierTables = [...others, ...newOrderedInArea];
+          }
+
+          for (const aId of affectedAreas) {
+            reencodeHierarchyCodes({ targetAreaId: aId, syncTables: true, syncLocations: true });
+          }
           markBatchDirty('已更新盤點表分段、排序並重新編碼儲位');
         }
       });
@@ -1322,44 +1359,66 @@ export function renderLocationsColumn() {
   const tblObj = hierTables.find(t => t.table_id === selectedTableId);
   const voidCountInTable = hierLocations.filter(l => l.table_id === selectedTableId && isLocVoid(l)).length;
   if (titleEl) {
-    const baseTitle = tblObj ? `第三層：POOL、分段框與儲位（${tblObj.table_id} - ${tblObj.table_name}）` : '第三層：POOL、分段框與儲位';
+    const baseTitle = tblObj ? `第三層：全域 POOL、分段框與儲位（${tblObj.table_id} - ${tblObj.table_name}）` : '第三層：全域 POOL、分段框與儲位';
     titleEl.innerHTML = `
       <span>${baseTitle}</span>
       ${selectedTableId && voidCountInTable > 0 ? `<button type="button" class="btn btn-sm ${showVoidLocations ? 'btn-secondary' : 'btn-outline-secondary'} py-0 px-2 ms-2" style="font-size:0.75rem;" onclick="toggleShowVoidLocations()">${showVoidLocations ? '隱藏已作廢' : '顯示已作廢'} (${voidCountInTable})</button>` : ''}
     `;
   }
 
-  if (!selectedTableId) {
-    container.innerHTML = '<div class="text-center py-4 text-muted">請先於左側選擇盤點表</div>';
-    return;
-  }
-
   hierLocations.forEach(ensureLocUid);
   const match = getHierarchySearchMatches();
-  const segs = hierSegments
-    .filter(s => s.table_id === selectedTableId && Number(s.segment_no) > 0)
-    .sort((a, b) => Number(a.segment_no) - Number(b.segment_no));
-  const validSegNos = new Set(segs.map(s => Number(s.segment_no)));
 
-  const rawTableLocs = hierLocations
-    .filter(l => l.table_id === selectedTableId && (showVoidLocations || !isLocVoid(l)))
-    .sort((a, b) => (isLocVoid(a) ? 1 : 0) - (isLocVoid(b) ? 1 : 0) || String(a.loc_code || '').localeCompare(String(b.loc_code || ''), 'en', { numeric: true }));
+  const tableValidSegMap = new Map();
+  for (const t of hierTables) {
+    const tId = String(t.table_id || '').toUpperCase();
+    const validNos = new Set(
+      hierSegments
+        .filter(s => String(s.table_id || '').toUpperCase() === tId && Number(s.segment_no) > 0)
+        .map(s => Number(s.segment_no))
+    );
+    tableValidSegMap.set(tId, validNos);
+  }
+
+  // 全域未分配暫存池（跨所有盤點表，僅限未作廢儲位）
+  const rawGlobalPoolLocs = hierLocations
+    .filter(l => {
+      if (isLocVoid(l)) return false;
+      const tId = String(l.table_id || '').toUpperCase();
+      const sNo = Number(l.segment_no ?? l.row_no) || 0;
+      const validNos = tableValidSegMap.get(tId);
+      return sNo === 0 || !validNos || !validNos.has(sNo);
+    })
+    .sort((a, b) => String(a.loc_code || '').localeCompare(String(b.loc_code || ''), 'en', { numeric: true }));
+
+  const poolItems = match.active
+    ? rawGlobalPoolLocs.filter(l => match.matchedLocUids.has(l.loc_uid))
+    : rawGlobalPoolLocs;
+
+  const segs = selectedTableId
+    ? hierSegments
+        .filter(s => s.table_id === selectedTableId && Number(s.segment_no) > 0)
+        .sort((a, b) => Number(a.segment_no) - Number(b.segment_no))
+    : [];
+
+  const rawTableLocs = selectedTableId
+    ? hierLocations
+        .filter(l => l.table_id === selectedTableId && (showVoidLocations || !isLocVoid(l)))
+        .sort((a, b) => (isLocVoid(a) ? 1 : 0) - (isLocVoid(b) ? 1 : 0) || String(a.loc_code || '').localeCompare(String(b.loc_code || ''), 'en', { numeric: true }))
+    : [];
 
   const tableLocs = match.active
     ? rawTableLocs.filter(l => match.matchedLocUids.has(l.loc_uid))
     : rawTableLocs;
 
-  const poolItems = tableLocs.filter(l => {
-    const sNo = Number(l.segment_no ?? l.row_no) || 0;
-    return sNo === 0 || !validSegNos.has(sNo);
-  });
-
-  const renderLocRows = (items, displaySegLabel, segNumForBadge) => {
+  const renderLocRows = (items, displaySegLabel, segNumForBadge, isGlobalPool = false) => {
     return items.map(l => {
       const uid = ensureLocUid(l);
       const voided = isLocVoid(l);
       const rowCls = voided ? 'hier-loc-row table-secondary opacity-75' : 'hier-loc-row';
       const statusBadge = voided ? '<span class="badge bg-secondary ms-1">已作廢</span>' : '';
+      const rowTblId = String(l.table_id || selectedTableId || '').toUpperCase();
+
       return `
         <tr class="${rowCls}" data-loc-uid="${uid}" data-loc-code="${l.loc_code || ''}">
           <td class="text-center text-nowrap">
@@ -1372,12 +1431,12 @@ export function renderLocationsColumn() {
           </td>
           <td class="small text-nowrap">${l.drug_code || '-'}</td>
           <td class="fw-bold">${l.drug_name || '-'}</td>
-          <td class="small text-secondary">${[l.monthly_desc, l.drug_remark, l.daily_notice].filter(Boolean).join(' / ') || '-'}</td>
+          <td class="small text-secondary">${isGlobalPool ? `<span class="badge bg-light text-dark border me-1">表 ${rowTblId || '-'}</span>` : ''}${[l.monthly_desc, l.drug_remark, l.daily_notice].filter(Boolean).join(' / ') || '-'}</td>
           <td class="text-center text-nowrap">
             <div class="d-inline-flex gap-1 align-items-center">
               ${!voided ? `
                 <select class="form-select form-select-sm py-0 px-1" style="font-size:0.7rem; width:auto;" onchange="moveLocToTable('${uid}', this.value)">
-                  ${hierTables.map(t => `<option value="${t.table_id}" ${t.table_id === selectedTableId ? 'selected' : ''}>表 ${t.table_id}</option>`).join('')}
+                  ${hierTables.map(t => `<option value="${t.table_id}" ${t.table_id === rowTblId ? 'selected' : ''}>表 ${t.table_id}</option>`).join('')}
                 </select>
                 <button class="btn btn-sm ${l.is_locked ? 'btn-dark' : 'btn-outline-secondary'} py-0 px-1" style="font-size:0.7rem;" title="鎖定/解鎖儲位碼" onclick="toggleLocLock('${uid}')">${l.is_locked ? '🔒' : '🔓'}</button>
                 <button class="btn btn-sm btn-outline-success py-0 px-1" title="複製儲位至未分配池" onclick="duplicateLocItem('${uid}')">複</button>
@@ -1390,72 +1449,74 @@ export function renderLocationsColumn() {
     }).join('');
   };
 
-  const isLocPoolCollapsed = collapsedLocSegs.has(`${selectedTableId}_0`);
+  const isLocPoolCollapsed = collapsedLocSegs.has('GLOBAL_0');
   const poolCardHtml = `
     <div class="card border ${selectedSegmentNo === 0 ? 'border-warning border-2' : 'border-warning'} mb-3 shadow-xs">
       <div class="card-header py-1 px-2 d-flex justify-content-between align-items-center bg-warning bg-opacity-25" style="cursor:pointer;" onclick="selectLocSegment(0)">
         <div class="fw-bold small text-dark d-flex align-items-center gap-1">
           <button type="button" class="btn btn-sm btn-link text-dark p-0 text-decoration-none fw-bold" style="width:18px;" onclick="event.stopPropagation(); toggleLocSegCollapse(0)" title="收合/展開">${isLocPoolCollapsed ? '▸' : '▾'}</button>
-          <span class="badge bg-warning text-dark">POOL</span>
-          <span>未分配分段暫存池（分段碼 0）</span>
+          <span class="badge bg-warning text-dark">全域 POOL</span>
+          <span>全區未分配分段暫存池（分段碼 0）</span>
           <span class="text-muted">(${poolItems.length} 筆)</span>
         </div>
-        <span class="small text-dark fw-semibold">${selectedSegmentNo === 0 ? '● 目前新增目標' : '暫存區'}</span>
+        <span class="small text-dark fw-semibold">${selectedSegmentNo === 0 ? '● 目前新增目標' : '全域暫存區'}</span>
       </div>
       <div class="table-responsive ${isLocPoolCollapsed ? 'd-none' : ''}">
         <table class="table table-hover table-sm align-middle mb-0">
           <thead class="table-light">
-            <tr><th class="text-center">池別</th><th>儲位碼</th><th>藥品代碼</th><th>藥品名稱</th><th>說明/備註/注意</th><th class="text-center">操作</th></tr>
+            <tr><th class="text-center">池別</th><th>儲位碼</th><th>藥品代碼</th><th>藥品名稱</th><th>所屬表 / 說明</th><th class="text-center">操作</th></tr>
           </thead>
           <tbody class="hier-seg-tbody" data-seg-no="0">
-            ${renderLocRows(poolItems, 'POOL', 0) || '<tr><td colspan="6" class="text-center py-2 text-muted small">目前無未分配至分段的儲位</td></tr>'}
+            ${renderLocRows(poolItems, 'POOL', 0, true) || '<tr><td colspan="6" class="text-center py-2 text-muted small">目前全區無未分配至分段的儲位</td></tr>'}
           </tbody>
         </table>
       </div>
     </div>`;
 
-  const segCardsHtml = segs.length > 0
-    ? `<div id="hier-loc-segs-wrapper">` + segs.map((seg, sIdx) => {
-        const segNo = Number(seg.segment_no) || (sIdx + 1);
-        const displaySegNum = sIdx + 1;
-        const isSelSeg = segNo === Number(selectedSegmentNo);
-        const isCol = collapsedLocSegs.has(`${selectedTableId}_${segNo}`);
-        const itemsInSeg = tableLocs.filter(l => (Number(l.segment_no ?? l.row_no) || 0) === segNo);
+  const segCardsHtml = !selectedTableId
+    ? '<div class="alert alert-info small py-2 mb-0">上方為「全域未分配暫存池」；若要檢視或拖拉特定盤點表的分段箱，請先於左側選擇一張盤點表。</div>'
+    : (segs.length > 0
+        ? `<div id="hier-loc-segs-wrapper">` + segs.map((seg, sIdx) => {
+            const segNo = Number(seg.segment_no) || (sIdx + 1);
+            const displaySegNum = sIdx + 1;
+            const isSelSeg = segNo === Number(selectedSegmentNo);
+            const isCol = collapsedLocSegs.has(`${selectedTableId}_${segNo}`);
+            const itemsInSeg = tableLocs.filter(l => (Number(l.segment_no ?? l.row_no) || 0) === segNo);
 
-        return `
-          <div class="card border ${isSelSeg ? 'border-primary border-2' : 'border-secondary-subtle'} mb-2 shadow-xs hier-loc-seg-card" data-seg-no="${segNo}">
-            <div class="card-header py-1 px-2 d-flex justify-content-between align-items-center ${isSelSeg ? 'bg-primary bg-opacity-10' : 'bg-light'}" onclick="selectLocSegment(${segNo})" style="cursor:pointer;">
-              <div class="fw-bold small text-dark d-flex align-items-center gap-1">
-                <i class="bi bi-arrows-move loc-seg-drag-handle text-secondary" style="cursor:grab;" title="拖拉調整分段順序" onclick="event.stopPropagation()"></i>
-                <button type="button" class="btn btn-sm btn-link text-dark p-0 text-decoration-none fw-bold" style="width:18px;" onclick="event.stopPropagation(); toggleLocSegCollapse(${segNo})" title="收合/展開">${isCol ? '▸' : '▾'}</button>
-                <span class="badge bg-primary">分段 #${displaySegNum}</span>
-                <span>${seg.segment_name || `第 ${displaySegNum} 分段`}</span>
-                <span class="text-muted">(${itemsInSeg.length} 筆)</span>
-              </div>
-              <div class="d-flex align-items-center gap-2" onclick="event.stopPropagation()">
-                <span class="small ${isSelSeg ? 'text-primary fw-bold' : 'text-muted'}">${isSelSeg ? '● 新增目標' : ''}</span>
-                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:0.7rem;" onclick="deleteLocSegmentBox(${segNo})">取消分段</button>
-              </div>
-            </div>
-            <div class="table-responsive ${isCol ? 'd-none' : ''}">
-              <table class="table table-hover table-sm align-middle mb-0">
-                <thead class="table-light">
-                  <tr><th class="text-center">分段</th><th>儲位碼</th><th>藥品代碼</th><th>藥品名稱</th><th>說明/備註/注意</th><th class="text-center">操作</th></tr>
-                </thead>
-                <tbody class="hier-seg-tbody" data-seg-no="${segNo}">
-                  ${renderLocRows(itemsInSeg, `段 ${displaySegNum}`, displaySegNum) || '<tr><td colspan="6" class="text-center py-3 text-muted small">拖拉 POOL 或其他分段藥品到此分段箱，或點擊「+ 新增儲位」</td></tr>'}
-                </tbody>
-              </table>
-            </div>
-          </div>`;
-      }).join('') + `</div>`
-    : '<div class="alert alert-secondary small py-2 mb-0">尚未建立分段框，請點擊上方「+ 新增分段框」建立分段箱後再拖拉 POOL 儲位進入。</div>';
+            return `
+              <div class="card border ${isSelSeg ? 'border-primary border-2' : 'border-secondary-subtle'} mb-2 shadow-xs hier-loc-seg-card" data-seg-no="${segNo}">
+                <div class="card-header py-1 px-2 d-flex justify-content-between align-items-center ${isSelSeg ? 'bg-primary bg-opacity-10' : 'bg-light'}" onclick="selectLocSegment(${segNo})" style="cursor:pointer;">
+                  <div class="fw-bold small text-dark d-flex align-items-center gap-1">
+                    <i class="bi bi-arrows-move loc-seg-drag-handle text-secondary" style="cursor:grab;" title="拖拉調整分段順序" onclick="event.stopPropagation()"></i>
+                    <button type="button" class="btn btn-sm btn-link text-dark p-0 text-decoration-none fw-bold" style="width:18px;" onclick="event.stopPropagation(); toggleLocSegCollapse(${segNo})" title="收合/展開">${isCol ? '▸' : '▾'}</button>
+                    <span class="badge bg-primary">分段 #${displaySegNum}</span>
+                    <span>${seg.segment_name || `第 ${displaySegNum} 分段`}</span>
+                    <span class="text-muted">(${itemsInSeg.length} 筆)</span>
+                  </div>
+                  <div class="d-flex align-items-center gap-2" onclick="event.stopPropagation()">
+                    <span class="small ${isSelSeg ? 'text-primary fw-bold' : 'text-muted'}">${isSelSeg ? '● 新增目標' : ''}</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:0.7rem;" onclick="deleteLocSegmentBox(${segNo})">取消分段</button>
+                  </div>
+                </div>
+                <div class="table-responsive ${isCol ? 'd-none' : ''}">
+                  <table class="table table-hover table-sm align-middle mb-0">
+                    <thead class="table-light">
+                      <tr><th class="text-center">分段</th><th>儲位碼</th><th>藥品代碼</th><th>藥品名稱</th><th>說明/備註/注意</th><th class="text-center">操作</th></tr>
+                    </thead>
+                    <tbody class="hier-seg-tbody" data-seg-no="${segNo}">
+                      ${renderLocRows(itemsInSeg, `段 ${displaySegNum}`, displaySegNum, false) || '<tr><td colspan="6" class="text-center py-3 text-muted small">拖拉全域 POOL 或其他分段藥品到此分段箱，或點擊「+ 新增儲位」</td></tr>'}
+                    </tbody>
+                  </table>
+                </div>
+              </div>`;
+          }).join('') + `</div>`
+        : '<div class="alert alert-secondary small py-2 mb-0">此盤點表尚未建立分段框，可點擊上方「+ 新增分段框」建立分段箱後再拖拉全域 POOL 儲位進入。</div>');
 
   container.innerHTML = poolCardHtml + segCardsHtml;
 
   if (window.Sortable && !match.active) {
     const locSegsWrapper = container.querySelector('#hier-loc-segs-wrapper');
-    if (locSegsWrapper) {
+    if (locSegsWrapper && selectedTableId) {
       new window.Sortable(locSegsWrapper, {
         handle: '.loc-seg-drag-handle',
         draggable: '.hier-loc-seg-card',
@@ -1519,30 +1580,53 @@ export function renderLocationsColumn() {
           }
           if (evt.from === evt.to && evt.oldIndex === evt.newIndex) return;
 
-          const orderedUidsInTable = [];
-          container.querySelectorAll('.hier-seg-tbody').forEach(box => {
-            const sNo = Number(box.getAttribute('data-seg-no')) || 0;
-            box.querySelectorAll('.hier-loc-row').forEach(rowEl => {
+          const targetBoxSegNo = Number(tb.getAttribute('data-seg-no')) || 0;
+          const affectedTables = new Set();
+
+          if (targetBoxSegNo === 0) {
+            tb.querySelectorAll('.hier-loc-row').forEach(rowEl => {
               const uid = rowEl.getAttribute('data-loc-uid');
               const found = findLocByKey(uid);
               if (found && !isLocVoid(found)) {
-                found.segment_no = sNo;
-                found.row_no = String(sNo);
-                orderedUidsInTable.push(found.loc_uid);
+                found.segment_no = 0;
+                found.row_no = '0';
+                if (found.table_id) affectedTables.add(String(found.table_id).toUpperCase());
               }
             });
-          });
+          } else if (selectedTableId) {
+            const orderedUidsInTable = [];
+            container.querySelectorAll('.hier-seg-tbody').forEach(box => {
+              const sNo = Number(box.getAttribute('data-seg-no')) || 0;
+              if (sNo === 0) return;
+              box.querySelectorAll('.hier-loc-row').forEach(rowEl => {
+                const uid = rowEl.getAttribute('data-loc-uid');
+                const found = findLocByKey(uid);
+                if (found && !isLocVoid(found)) {
+                  const prevTbl = found.table_id;
+                  found.table_id = selectedTableId;
+                  found.segment_no = sNo;
+                  found.row_no = String(sNo);
+                  orderedUidsInTable.push(found.loc_uid);
+                  affectedTables.add(String(selectedTableId).toUpperCase());
+                  if (prevTbl) affectedTables.add(String(prevTbl).toUpperCase());
+                }
+              });
+            });
 
-          const inTableActive = hierLocations.filter(l => l.table_id === selectedTableId && !isLocVoid(l));
-          inTableActive.sort((a, b) => {
-            const ia = orderedUidsInTable.indexOf(a.loc_uid);
-            const ib = orderedUidsInTable.indexOf(b.loc_uid);
-            return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
-          });
+            const inTableActive = hierLocations.filter(l => l.table_id === selectedTableId && !isLocVoid(l));
+            inTableActive.sort((a, b) => {
+              const ia = orderedUidsInTable.indexOf(a.loc_uid);
+              const ib = orderedUidsInTable.indexOf(b.loc_uid);
+              return (ia === -1 ? 99999 : ia) - (ib === -1 ? 99999 : ib);
+            });
 
-          const others = hierLocations.filter(l => !(l.table_id === selectedTableId && !isLocVoid(l)));
-          hierLocations = [...others, ...inTableActive];
-          reencodeHierarchyCodes({ targetTableId: selectedTableId, syncTables: false, syncLocations: true });
+            const others = hierLocations.filter(l => !(l.table_id === selectedTableId && !isLocVoid(l)));
+            hierLocations = [...others, ...inTableActive];
+          }
+
+          for (const tId of affectedTables) {
+            reencodeHierarchyCodes({ targetTableId: tId, syncTables: false, syncLocations: true });
+          }
           markBatchDirty('已更新儲位分段、排序並重新編碼');
         }
       });
