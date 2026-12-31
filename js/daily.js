@@ -422,16 +422,21 @@ export async function deleteDailyCustomPlan() {
   showToast('已刪除個人化盤點表');
 }
 
-export function toggleDailyItemCheck(locCode, checked) {
-  if (checked) selectedDailyLocs.add(locCode);
-  else selectedDailyLocs.delete(locCode);
+export function toggleDailyItemCheck(trackKey, checked) {
+  const key = String(trackKey || '').trim();
+  if (!key) return;
+  if (checked) selectedDailyLocs.add(key);
+  else selectedDailyLocs.delete(key);
   updateDailyBatchBarUI();
 }
 
 export function toggleSelectAllDailyItems(selectAll) {
   const visible = getScopedDailyItemsForTab();
   if (selectAll) {
-    visible.forEach(i => selectedDailyLocs.add(i.locCode));
+    visible.forEach(i => {
+      const k = i.trackKey || getItemTrackKey(i);
+      if (k) selectedDailyLocs.add(k);
+    });
   } else {
     selectedDailyLocs.clear();
   }
@@ -448,15 +453,18 @@ export async function batchMoveDailyItemsToPlan() {
   if (!targetPlan) return alert('只能移入您自己建立的個人化盤點表');
 
   const selectedTrackKeys = [];
-  dailyItems.forEach(i => {
-    if (selectedDailyLocs.has(i.locCode)) {
-      const k = getItemTrackKey(i);
-      if (k) selectedTrackKeys.push(k);
+  selectedDailyLocs.forEach(selKey => {
+    const matched = dailyItems.find(
+      i => getItemTrackKey(i) === selKey || String(i.locCode || '').trim() === selKey
+    );
+    const canonical = matched ? getItemTrackKey(matched) : selKey;
+    if (canonical && !selectedTrackKeys.includes(canonical)) {
+      selectedTrackKeys.push(canonical);
     }
   });
 
   const merged = Array.from(new Set([...(targetPlan.locOrder || []), ...selectedTrackKeys]));
-  toggleLoader(true, `正在將 ${selectedDailyLocs.size} 筆移入「${targetPlan.planName}」...`);
+  toggleLoader(true, `正在將 ${selectedTrackKeys.length} 筆移入「${targetPlan.planName}」...`);
   const res = await fetchBackend('saveDailyCustomPlan', {
     userId: session.id,
     plan: { ...targetPlan, locOrder: merged }
@@ -475,16 +483,21 @@ export async function batchRemoveDailyItemsFromPlan() {
   const plan = getActiveCustomPlan();
   if (!plan || !selectedDailyLocs.size) return;
 
-  const targetItems = dailyItems.filter(i => selectedDailyLocs.has(i.locCode));
-  const removeKeys = new Set();
-  selectedDailyLocs.forEach(code => removeKeys.add(code));
-  targetItems.forEach(i => {
-    if (i.locUid) removeKeys.add(i.locUid);
-    if (i.locCode) removeKeys.add(i.locCode);
+  const removeKeys = new Set(selectedDailyLocs);
+  selectedDailyLocs.forEach(selKey => {
+    const matched = dailyItems.find(
+      i => getItemTrackKey(i) === selKey || String(i.locCode || '').trim() === selKey
+    );
+    if (matched) {
+      const k = getItemTrackKey(matched);
+      if (k) removeKeys.add(k);
+      if (matched.locUid) removeKeys.add(String(matched.locUid).trim());
+      if (matched.locCode) removeKeys.add(String(matched.locCode).trim());
+    }
   });
 
-  const nextOrder = (plan.locOrder || []).filter(key => !removeKeys.has(key));
-  const nextHidden = (plan.hiddenLocs || []).filter(key => !removeKeys.has(key));
+  const nextOrder = (plan.locOrder || []).filter(key => !removeKeys.has(String(key || '').trim()));
+  const nextHidden = (plan.hiddenLocs || []).filter(key => !removeKeys.has(String(key || '').trim()));
 
   if (!plan.isOwner) {
     plan.locOrder = nextOrder;
@@ -537,7 +550,7 @@ function applyReorderedTrackKeys(orderedKeys) {
     });
     dailyItems.sort((a, b) =>
       (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
-      String(a.locCode).localeCompare(String(b.locCode))
+      String(a.locCode || '').localeCompare(String(b.locCode || ''))
     );
   }
 }
@@ -602,25 +615,28 @@ export async function saveDailyOrderToDb() {
 
 function getOrderedDailyItems() {
   const plan = getActiveCustomPlan();
-  const allTodayLocMap = new Map(dailyItems.map(i => [i.locCode, i]));
-  const allTodayUidMap = new Map(dailyItems.filter(i => i.locUid).map(i => [i.locUid, i]));
+  const allTodayLocMap = new Map(dailyItems.map(i => [String(i.locCode || '').trim(), i]));
+  const allTodayUidMap = new Map(
+    dailyItems.filter(i => i.locUid || i.loc_uid).map(i => [String(i.locUid || i.loc_uid).trim(), i])
+  );
 
   if (!plan) {
     return [...dailyItems].sort((a, b) =>
       (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
-      String(a.locCode).localeCompare(String(b.locCode))
+      String(a.locCode || '').localeCompare(String(b.locCode || ''))
     );
   }
 
-  const orderList = plan.locOrder || [];
-  const hiddenSet = new Set(plan.hiddenLocs || []);
+  const orderList = (plan.locOrder || []).map(k => String(k || '').trim()).filter(Boolean);
+  const hiddenSet = new Set((plan.hiddenLocs || []).map(k => String(k || '').trim()).filter(Boolean));
 
-  const planItems = orderList.map(key => {
+  const planItems = orderList.map((key, idx) => {
     const found = allTodayUidMap.get(key) || allTodayLocMap.get(key);
     if (found) {
       return {
         ...found,
         trackKey: getItemTrackKey(found),
+        _planRank: idx,
         isMissingInTodaySap: false
       };
     }
@@ -628,6 +644,7 @@ function getOrderedDailyItems() {
       locUid: key.startsWith('LOC_') ? key : '',
       locCode: key,
       trackKey: key,
+      _planRank: idx,
       tableId: '',
       tableName: '不在當日 SAP',
       drugCode: '',
@@ -647,6 +664,7 @@ function getOrderedDailyItems() {
     .map(i => ({
       ...i,
       trackKey: getItemTrackKey(i),
+      _planRank: 999999,
       isMissingInTodaySap: false
     }));
 
@@ -656,18 +674,18 @@ function getOrderedDailyItems() {
     combined = combined.filter(i => !isItemHiddenInPlan(i, hiddenSet));
   }
 
-  // 既有客製化項目依原順序在前，當日 SAP 新增（isNewSap）自動排在最後面
+  // 個人表內項目依建立/排序順序在前，當日 SAP 新增（isNewSap）自動排在最後面
   combined.sort((a, b) => {
     const aNew = a.isNewSap ? 1 : 0;
     const bNew = b.isNewSap ? 1 : 0;
     if (aNew !== bNew) return aNew - bNew;
 
-    const ra = getPlanItemRank(a, orderList);
-    const rb = getPlanItemRank(b, orderList);
+    const ra = a._planRank !== undefined ? a._planRank : getPlanItemRank(a, orderList);
+    const rb = b._planRank !== undefined ? b._planRank : getPlanItemRank(b, orderList);
     if (ra !== -1 && rb !== -1) return ra - rb;
     if (ra !== -1) return -1;
     if (rb !== -1) return 1;
-    return String(a.locCode).localeCompare(String(b.locCode));
+    return String(a.locCode || '').localeCompare(String(b.locCode || ''));
   });
 
   return combined;
@@ -945,7 +963,7 @@ export function renderDailyItems() {
     const tKey = item.trackKey || getItemTrackKey(item);
     const encodedName = btoa(encodeURIComponent(item.drugName || ''));
     const borderColor = index % 2 === 0 ? 'var(--academic-primary)' : '#adb5bd';
-    const isChecked = selectedDailyLocs.has(item.locCode);
+    const isChecked = selectedDailyLocs.has(tKey) || selectedDailyLocs.has(item.locCode);
     const isItemHidden = !!activePlan && isItemHiddenInPlan(item, hiddenSet);
     const newSapBadge = item.isNewSap ? `<span class="badge bg-info text-dark shadow-sm">SAP 新增</span>` : '';
     const missingSapBadge = item.isMissingInTodaySap ? `<span class="badge bg-danger text-white shadow-sm">當日 SAP 無</span>` : '';
@@ -971,7 +989,7 @@ export function renderDailyItems() {
 
     const locBadgeHtml = `<span class="badge bg-warning text-dark border border-dark-subtle shadow-sm"><i class="bi bi-geo-alt-fill"></i> 儲位：${item.locCode}</span>`;
     const tableBadgeHtml = `<span class="badge bg-white text-dark border border-secondary shadow-sm">${item.tableName || item.tableId}</span>`;
-    const checkboxHtml = `<input type="checkbox" class="form-check-input mt-1 flex-shrink-0" style="width:1.15rem; height:1.15rem; cursor:pointer;" ${isChecked ? 'checked' : ''} onchange="toggleDailyItemCheck('${item.locCode}', this.checked)">`;
+    const checkboxHtml = `<input type="checkbox" class="form-check-input mt-1 flex-shrink-0" style="width:1.15rem; height:1.15rem; cursor:pointer;" ${isChecked ? 'checked' : ''} onchange="toggleDailyItemCheck('${tKey}', this.checked)">`;
     const cardOpacityClass = isItemHidden ? 'opacity-75 bg-light' : '';
 
     const noticeText = String(item.infoNotice || '').trim();
