@@ -26,6 +26,7 @@ let locModalInstance = null;
 let hasUnsavedHierChanges = false;
 let selectedHierLocUids = new Set();
 let showVoidLocations = false;
+let lastCheckedHierLocUid = null;
 
 const collapsedTableSegs = new Set();
 const collapsedLocSegs = new Set();
@@ -446,6 +447,8 @@ export function loadHierarchyData(silent = false) {
     if (!selectedAreaId || !hierAreas.some(a => a.area_id === selectedAreaId)) {
       selectedAreaId = hierAreas[0]?.area_id || null;
     }
+    selectedHierLocUids.clear();
+    lastCheckedHierLocUid = null;
     setHierDirtyState(false);
     renderAreasColumn();
   }).catch(err => {
@@ -1364,7 +1367,7 @@ export function renderLocationsColumn() {
             <span class="badge ${segNumForBadge === 0 ? 'bg-warning text-dark' : 'bg-info text-dark'}">${voided ? '作廢' : displaySegLabel}</span>
           </td>
           <td class="fw-bold text-nowrap ${voided ? 'text-decoration-line-through text-muted' : ''}">
-            ${!voided ? `<input type="checkbox" class="form-check-input me-1" style="cursor:pointer;" ${selectedHierLocUids.has(uid) ? 'checked' : ''} onchange="toggleHierLocCheck('${uid}', this.checked)">` : ''}
+            ${!voided ? `<input type="checkbox" class="form-check-input me-1" style="cursor:pointer;" ${selectedHierLocUids.has(uid) ? 'checked' : ''} onclick="onHierLocCheckboxClick(event, '${uid}')">` : ''}
             ${l.is_locked ? '<span class="badge bg-dark me-1">🔒</span>' : ''}${l.loc_code || '-'}${statusBadge}
           </td>
           <td class="small text-nowrap">${l.drug_code || '-'}</td>
@@ -2192,17 +2195,65 @@ export async function deleteLocItem(locKey) {
   }
 }
 
+function getDisplayedActiveLocUidsInOrder() {
+  const container = document.getElementById('hier-segments-container');
+  if (!container) return [];
+  const uids = [];
+  container.querySelectorAll('.hier-loc-row[data-loc-uid]').forEach(rowEl => {
+    const uid = String(rowEl.getAttribute('data-loc-uid') || '').trim();
+    const loc = findLocByKey(uid);
+    if (uid && loc && !isLocVoid(loc) && !uids.includes(uid)) {
+      uids.push(uid);
+    }
+  });
+  return uids;
+}
+
+export function onHierLocCheckboxClick(event, locUid) {
+  if (event) event.stopPropagation();
+  const uid = String(locUid || '').trim();
+  const loc = findLocByKey(uid);
+  if (!uid || !loc || isLocVoid(loc)) return;
+
+  const isChecked = event && event.target ? !!event.target.checked : !selectedHierLocUids.has(uid);
+  const shiftPressed = !!(event && event.shiftKey);
+
+  if (shiftPressed && lastCheckedHierLocUid) {
+    const orderedUids = getDisplayedActiveLocUidsInOrder();
+    const startIdx = orderedUids.indexOf(lastCheckedHierLocUid);
+    const endIdx = orderedUids.indexOf(uid);
+    if (startIdx !== -1 && endIdx !== -1) {
+      const from = Math.min(startIdx, endIdx);
+      const to = Math.max(startIdx, endIdx);
+      for (let i = from; i <= to; i++) {
+        const rangeUid = orderedUids[i];
+        if (isChecked) selectedHierLocUids.add(rangeUid);
+        else selectedHierLocUids.delete(rangeUid);
+      }
+      lastCheckedHierLocUid = uid;
+      syncHierBatchMoveUI();
+      renderLocationsColumn();
+      return;
+    }
+  }
+
+  if (isChecked) selectedHierLocUids.add(uid);
+  else selectedHierLocUids.delete(uid);
+  lastCheckedHierLocUid = uid;
+  syncHierBatchMoveUI();
+}
+
 function syncHierBatchMoveUI() {
   const bar = document.getElementById('hier-batch-move-bar');
   const countBadge = document.getElementById('hier-checked-count');
   const tblSel = document.getElementById('hier-batch-target-table');
   if (!bar || !countBadge) return;
 
-  const validUidsInCurrentTable = new Set(
-    getActiveLocations().filter(l => l.table_id === selectedTableId).map(l => ensureLocUid(l))
+  const validActiveUids = new Set(
+    getActiveLocations().map(l => ensureLocUid(l))
   );
   for (const uid of Array.from(selectedHierLocUids)) {
-    if (!validUidsInCurrentTable.has(uid)) selectedHierLocUids.delete(uid);
+    if (!validActiveUids.has(uid)) selectedHierLocUids.delete(uid);
   }
 
   const cnt = selectedHierLocUids.size;
@@ -2237,33 +2288,46 @@ export function syncHierBatchTargetSegments() {
 }
 
 export function toggleHierLocCheck(locUid, checked) {
-  if (checked) selectedHierLocUids.add(locUid);
-  else selectedHierLocUids.delete(locUid);
+  const uid = String(locUid || '').trim();
+  if (!uid) return;
+  if (checked) selectedHierLocUids.add(uid);
+  else selectedHierLocUids.delete(uid);
+  lastCheckedHierLocUid = uid;
   syncHierBatchMoveUI();
 }
 
-export function toggleSelectAllHierLocs(selectAll) {
+export function toggleSelectAllHierLocs(selectAll = false) {
+  if (!selectAll) {
+    selectedHierLocUids.clear();
+    lastCheckedHierLocUid = null;
+    syncHierBatchMoveUI();
+    renderLocationsColumn();
+    return;
+  }
   if (!selectedTableId) return;
   const locs = getActiveLocations().filter(l => l.table_id === selectedTableId);
-  if (selectAll) locs.forEach(l => selectedHierLocUids.add(ensureLocUid(l)));
-  else selectedHierLocUids.clear();
+  locs.forEach(l => selectedHierLocUids.add(ensureLocUid(l)));
   syncHierBatchMoveUI();
   renderLocationsColumn();
 }
 
 export function batchMoveSelectedHierLocs() {
-  if (!selectedHierLocUids.size) return alert('請先勾選要移動的儲位');
+  if (!selectedHierLocUids.size) return alert('請先勾選要搬移的儲位');
   const targetTblId = document.getElementById('hier-batch-target-table')?.value;
   const targetSegNo = Number(document.getElementById('hier-batch-target-seg')?.value) || 0;
   if (!targetTblId) return alert('請選擇目標盤點表');
 
-  const oldTableId = selectedTableId;
+  const affectedTables = new Set();
   let movedCount = 0;
 
   hierLocations.forEach(l => {
     ensureLocUid(l);
     if (!isLocVoid(l) && selectedHierLocUids.has(l.loc_uid)) {
-      if (l.table_id !== targetTblId || Number(l.segment_no ?? l.row_no) !== targetSegNo) {
+      const prevTbl = l.table_id;
+      const prevSeg = Number(l.segment_no ?? l.row_no) || 0;
+      if (prevTbl !== targetTblId || prevSeg !== targetSegNo) {
+        if (prevTbl) affectedTables.add(String(prevTbl).toUpperCase());
+        affectedTables.add(String(targetTblId).toUpperCase());
         l.table_id = targetTblId;
         l.segment_no = targetSegNo;
         l.row_no = String(targetSegNo);
@@ -2273,17 +2337,142 @@ export function batchMoveSelectedHierLocs() {
   });
 
   selectedHierLocUids.clear();
+  lastCheckedHierLocUid = null;
   syncHierBatchMoveUI();
+
   if (movedCount === 0) {
     showToast('所選儲位已在目標位置，無異動');
     return;
   }
 
-  reencodeHierarchyCodes({ targetTableId: targetTblId, syncTables: false, syncLocations: true });
-  if (oldTableId && oldTableId !== targetTblId) {
-    reencodeHierarchyCodes({ targetTableId: oldTableId, syncTables: false, syncLocations: true });
+  for (const tId of affectedTables) {
+    reencodeHierarchyCodes({ targetTableId: tId, syncTables: false, syncLocations: true });
   }
-  markBatchDirty(`已批次移動 ${movedCount} 個儲位至 ${targetTblId} 並重新編碼`);
+  markBatchDirty(`已批次搬移 ${movedCount} 個儲位至 ${targetTblId} 並重新編碼`);
+}
+
+export function batchCopySelectedHierLocs() {
+  if (!selectedHierLocUids.size) return alert('請先勾選要複製的儲位');
+  const targetTblId = document.getElementById('hier-batch-target-table')?.value || selectedTableId;
+  const targetSegNo = Number(document.getElementById('hier-batch-target-seg')?.value) || 0;
+  if (!targetTblId) return alert('請選擇目標盤點表');
+
+  const usedLocSet = new Set(getActiveLocations().map(l => String(l.loc_code || '').toUpperCase()));
+  let copiedCount = 0;
+
+  const sourceLocs = hierLocations.filter(l => {
+    ensureLocUid(l);
+    return !isLocVoid(l) && selectedHierLocUids.has(l.loc_uid);
+  });
+
+  sourceLocs.forEach(orig => {
+    const picked = findNextAvailableLocCode(targetTblId, targetSegNo, usedLocSet, 1);
+    usedLocSet.add(picked.locCode);
+
+    const newLoc = {
+      loc_uid: generateLocalLocUid(),
+      loc_code: picked.locCode,
+      unit_code: orig.unit_code || unitPrefix,
+      table_id: targetTblId,
+      row_no: String(targetSegNo),
+      pos_no: picked.posStr,
+      segment_no: targetSegNo,
+      is_locked: false,
+      status: '成立',
+      drug_code: orig.drug_code || '',
+      drug_name: orig.drug_name || '',
+      monthly_desc: orig.monthly_desc || '',
+      drug_remark: orig.drug_remark || '',
+      daily_notice: orig.daily_notice || ''
+    };
+    hierLocations.push(newLoc);
+    copiedCount++;
+  });
+
+  selectedHierLocUids.clear();
+  lastCheckedHierLocUid = null;
+  syncHierBatchMoveUI();
+
+  if (copiedCount === 0) {
+    showToast('無可複製的儲位');
+    return;
+  }
+
+  reencodeHierarchyCodes({ targetTableId: targetTblId, syncTables: false, syncLocations: true });
+  markBatchDirty(`已批次複製 ${copiedCount} 個儲位至 ${targetTblId}`);
+}
+
+export function batchLockSelectedHierLocs(lockState = true) {
+  if (!selectedHierLocUids.size) return alert(`請先勾選要${lockState ? '上鎖' : '解鎖'}的儲位`);
+  let updatedCount = 0;
+
+  hierLocations.forEach(l => {
+    ensureLocUid(l);
+    if (!isLocVoid(l) && selectedHierLocUids.has(l.loc_uid)) {
+      if (!!l.is_locked !== !!lockState) {
+        l.is_locked = !!lockState;
+        updatedCount++;
+      }
+    }
+  });
+
+  selectedHierLocUids.clear();
+  lastCheckedHierLocUid = null;
+  syncHierBatchMoveUI();
+
+  if (updatedCount === 0) {
+    showToast(`所選儲位已處於${lockState ? '上鎖' : '解鎖'}狀態`);
+    return;
+  }
+
+  markBatchDirty(`已批次${lockState ? '上鎖' : '解鎖'} ${updatedCount} 個儲位`);
+}
+
+export function batchDeleteOrVoidSelectedHierLocs() {
+  if (!selectedHierLocUids.size) return alert('請先勾選要刪除或作廢的儲位');
+
+  const targets = hierLocations.filter(l => {
+    ensureLocUid(l);
+    return !isLocVoid(l) && selectedHierLocUids.has(l.loc_uid);
+  });
+  if (!targets.length) return;
+
+  const boundCount = targets.filter(l => hasBoundDrug(l)).length;
+  const unboundCount = targets.length - boundCount;
+
+  const msg =
+    `確定要處理已勾選的 ${targets.length} 個儲位嗎？\n\n` +
+    (boundCount > 0 ? `• 已綁定藥品 ${boundCount} 筆：將改為「作廢」留存後台供歷史查詢\n` : '') +
+    (unboundCount > 0 ? `• 空白未綁定 ${unboundCount} 筆：將直接刪除\n` : '') +
+    `• 執行後請記得點擊「存檔並更新」寫入資料庫`;
+  if (!confirm(msg)) return;
+
+  const affectedTables = new Set();
+  const uidsToRemove = new Set();
+
+  targets.forEach(l => {
+    if (l.table_id) affectedTables.add(String(l.table_id).toUpperCase());
+    if (hasBoundDrug(l)) {
+      l.status = '作廢';
+      l.is_locked = false;
+    } else {
+      uidsToRemove.add(l.loc_uid);
+    }
+  });
+
+  if (uidsToRemove.size > 0) {
+    hierLocations = hierLocations.filter(l => !uidsToRemove.has(l.loc_uid));
+  }
+
+  selectedHierLocUids.clear();
+  lastCheckedHierLocUid = null;
+  syncHierBatchMoveUI();
+
+  for (const tId of affectedTables) {
+    reencodeHierarchyCodes({ targetTableId: tId, syncTables: false, syncLocations: true });
+  }
+
+  markBatchDirty(`已處理 ${targets.length} 個儲位（作廢 ${boundCount}、刪除 ${unboundCount}）`);
 }
 
 /**
